@@ -45,6 +45,16 @@ def test_stream_matches_non_stream_under_concurrency(app):
             r = await c.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}],
                                                           "max_tokens": 4, "ignore_eos": True})
             assert r.json()["usage"]["completion_tokens"] == 4
-    asyncio.run(asyncio.wait_for(main(), timeout=60))   # 后台线程出错时请求会一直等待，用超时让测试失败
+    async def guarded():
+        # 后台线程出错退出后，请求会一直等下去。发现线程已经不在就立刻失败，不必等满超时。
+        task = asyncio.ensure_future(main())
+        thread = app.state.async_engine.thread
+        while not task.done():
+            await asyncio.sleep(0.1)
+            if not thread.is_alive() and not task.done():
+                task.cancel()
+                pytest.fail("引擎的后台线程已经退出（_loop 抛出了异常或还没有实现），请求不会再有输出")
+        return await task
+    asyncio.run(asyncio.wait_for(guarded(), timeout=60))
     eng = app.state.engine
     assert eng.allocator.num_free == eng.num_blocks

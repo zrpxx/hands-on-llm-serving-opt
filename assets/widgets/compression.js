@@ -652,12 +652,12 @@
 
     container.innerHTML = `
       <div class="lw-card">
-        <div class="lw-header"><h4 class="lw-title">低比特矩阵乘法的收益随 batch 怎样变化</h4></div>
-        <p class="lw-subtitle">Qwen3-8B 全部线性层（约 69.5 亿参数）做一次前向的估算耗时，batch 指这一步一共处理多少个 token。按 Roofline 估算：取读权重的时间和计算时间中较大的一个，带宽按峰值的 80%、算力按 70% 计；W4A16 的反量化让计算效率再打 85 折。这是示意模型，实测会有出入。</p>
+        <div class="lw-header"><h4 class="lw-title">低比特矩阵乘法的收益随批怎样变化</h4></div>
+        <p class="lw-subtitle">Qwen3-8B 全部线性层（约 69.5 亿参数）做一次前向的估算耗时，批指这一步一共处理多少个 token。按 Roofline 估算：取读权重的时间和计算时间中较大的一个，带宽按峰值的 80%、算力按 70% 计；W4A16 的反量化让计算效率再打 85 折。这是示意模型，实测会有出入。</p>
         <div class="lw-controls">
           <div class="lw-control"><label>GPU</label><select data-gpu>${Object.keys(GP).map((k) => `<option value="${k}" ${k === st.gpu ? 'selected' : ''}>${GP[k].name}</option>`).join('')}</select></div>
           <div class="lw-control">
-            <label><span>batch（token 数）</span><span class="lw-val" data-bv></span></label>
+            <label><span>批大小（token 数）</span><span class="lw-val" data-bv></span></label>
             <input type="range" min="0" max="12" step="1" value="${st.logb}" data-b />
           </div>
         </div>
@@ -678,13 +678,13 @@
       const X = (i) => L + (i / 12) * (Wd - L - R);
       const Y = (v) => B - (v / ymax) * (B - T);
       const ink3 = W.color('ink-3');
-      let svg = `<svg viewBox="0 0 ${Wd} ${Hd}" width="100%" role="img" aria-label="相对 BF16 的加速比随 batch 的变化">`;
+      let svg = `<svg viewBox="0 0 ${Wd} ${Hd}" width="100%" role="img" aria-label="相对 BF16 的加速比随批的变化">`;
       for (let v = 0; v <= ymax; v += 1) {
         svg += `<line x1="${L}" x2="${Wd - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${W.color('rule')}"/>`;
         svg += `<text x="${L - 6}" y="${Y(v) + 4}" font-size="10" fill="${ink3}" text-anchor="end">${v}×</text>`;
       }
       bs.forEach((x, i) => { if (i % 2 === 0) svg += `<text x="${X(i)}" y="${B + 15}" font-size="10" fill="${ink3}" text-anchor="middle">${x}</text>`; });
-      svg += `<text x="${(L + Wd - R) / 2}" y="${B + 32}" font-size="11" fill="${ink3}" text-anchor="middle">batch（token 数，对数刻度）与相对 BF16 的加速比</text>`;
+      svg += `<text x="${(L + Wd - R) / 2}" y="${B + 32}" font-size="11" fill="${ink3}" text-anchor="middle">批大小（token 数，对数刻度）与相对 BF16 的加速比</text>`;
       svg += `<line x1="${X(st.logb)}" x2="${X(st.logb)}" y1="${T}" y2="${B}" stroke="${W.color('ink-3')}" stroke-dasharray="3 3"/>`;
       schemes.forEach((sc, k) => {
         svg += `<polyline points="${sp[k].map((v, i) => `${X(i)},${Y(v)}`).join(' ')}" fill="none" stroke="${W.color(sc.color)}" stroke-width="2"/>`;
@@ -693,15 +693,15 @@
       svg += '</svg>';
       $('[data-plot]').innerHTML = svg;
       const ridge = (g.bf16 * EFF_C) / (g.bw * EFF_BW);   // FLOPs per byte
-      const crossBf16 = ridge;                              // BF16：每个权重 2 字节、每 token 2 FLOPs，batch ≈ ridge 时到达计算瓶颈
+      const crossBf16 = ridge;                              // BF16：每个权重 2 字节、每 token 2 FLOPs，批 ≈ ridge 时到达计算瓶颈
       $('[data-out]').innerHTML = `
         <div class="lw-legend">${schemes.map((sc) => `<span class="lw-legend-item"><i class="lw-dot" style="background:${W.color(sc.color)}"></i>${sc.name}${sc.key === 'w8a8' && !g.fp8 ? '（这张卡不支持 FP8 计算，按 W8A16 计）' : ''}</span>`).join('')}</div>
         <div class="lw-stats">
-          ${schemes.map((sc) => `<div class="lw-stat ${sc.key === 'bf16' ? '' : 'info'}"><div class="lw-stat-label">${sc.name}，batch ${b}</div><div class="lw-stat-value">${(time(g, sc.key, b) * 1e3).toFixed(2)} ms</div><div class="lw-stat-sub">${sc.key === 'bf16' ? '基准' : `${(time(g, 'bf16', b) / time(g, sc.key, b)).toFixed(2)} 倍`}</div></div>`).join('')}
+          ${schemes.map((sc) => `<div class="lw-stat ${sc.key === 'bf16' ? '' : 'info'}"><div class="lw-stat-label">${sc.name}，批大小 ${b}</div><div class="lw-stat-value">${(time(g, sc.key, b) * 1e3).toFixed(2)} ms</div><div class="lw-stat-sub">${sc.key === 'bf16' ? '基准' : `${(time(g, 'bf16', b) / time(g, sc.key, b)).toFixed(2)} 倍`}</div></div>`).join('')}
         </div>
-        <div class="lw-callout">在这张卡上，BF16 的线性层大约在 batch ${Math.round(crossBf16)} 附近从带宽瓶颈转为计算瓶颈。${b < crossBf16 / 4
-          ? 'batch 很小时，耗时几乎全是读权重，W4A16 读的字节最少，加速接近 4 倍。'
-          : b < crossBf16 * 2 ? '在这个区间，W4A16 的优势随 batch 增大而迅速缩小。'
+        <div class="lw-callout">在这张卡上，BF16 的线性层大约在批大小 ${Math.round(crossBf16)} 附近从带宽瓶颈转为计算瓶颈。${b < crossBf16 / 4
+          ? '批很小时，耗时几乎全是读权重，W4A16 读的字节最少，加速接近 4 倍。'
+          : b < crossBf16 * 2 ? '在这个区间，W4A16 的优势随批增大而迅速缩小。'
           : `已进入计算瓶颈。W4A16 的矩阵乘法仍是 BF16，还要反量化，反而比 BF16 慢；${g.fp8 ? 'FP8 W8A8 用上了 FP8 Tensor Core，保持约 2 倍的优势。' : '这张卡没有 FP8 Tensor Core，要提高计算吞吐只能用 INT8 W8A8。'}`}</div>`;
     }
 

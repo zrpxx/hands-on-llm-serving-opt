@@ -4,7 +4,7 @@
 
 企业使用 LLM 通常分两步：先用 RAG 把自己的知识接入模型，再用微调让模型的回答更准确、更贴合自己的数据和风格。微调最常用的方法是 **LoRA**：不改动原模型的权重，只为部分线性层训练两个很小的低秩矩阵。
 
-一个平台上往往会有很多个这样的微调版本：每个客户一个、每个任务一个。如果每个版本都部署成独立的模型，GPU 的数量会随着版本数线性增长，而大部分版本的流量都很小。Multi-LoRA serving 的做法是：只部署一份基座模型，把很多个 LoRA 适配器一起放在显存里，不同的请求使用不同的适配器，但在同一个 batch 中一起计算。
+一个平台上往往会有很多个这样的微调版本：每个客户一个、每个任务一个。如果每个版本都部署成独立的模型，GPU 的数量会随着版本数线性增长，而大部分版本的流量都很小。Multi-LoRA serving 的做法是：只部署一份基座模型，把很多个 LoRA 适配器一起放在显存里，不同的请求使用不同的适配器，但在同一批中一起计算。
 
 ## 1. LoRA 回顾
 
@@ -24,7 +24,7 @@ $A$ 是 $r \times d_{in}$，$B$ 是 $d_{out} \times r$，每个线性层增加 $
 
 ## 2. 难点在批处理
 
-如果一个 batch 中所有请求都用同一个适配器，最简单的做法是把 $BA$ 加到 $W$ 上（合并权重），推理时没有任何额外开销。但 Multi-LoRA 的场景下，同一个 batch 中的请求用的是不同的适配器。基座部分 $xW^\top$ 所有请求共用，一次矩阵乘法即可；LoRA 部分每个请求要乘以自己的 $A$、$B$。
+如果一批中所有请求都用同一个适配器，最简单的做法是把 $BA$ 加到 $W$ 上（合并权重），推理时没有任何额外开销。但 Multi-LoRA 的场景下，同一批中的请求用的是不同的适配器。基座部分 $xW^\top$ 所有请求共用，一次矩阵乘法即可；LoRA 部分每个请求要乘以自己的 $A$、$B$。
 
 逐个请求计算会产生大量的小矩阵乘法，每个都是一次 kernel 调用，[3.3 节](stage3/03-triton-kernels.md)说过，这类小 kernel 的开销主要在启动，而不在计算。[`code/stage4/lora_batch.py`](https://github.com/zrpxx/hands-on-llm-serving-opt/blob/main/code/stage4/lora_batch.py) 在 CPU 上比较了几种算法：
 
@@ -40,7 +40,7 @@ CPU 耗时（仅供参考）：逐个 82.7 ms，分组 33.2 ms，批量 3.6 ms
 LoRA 部分的计算量是基座矩阵乘法的 3.1%
 ```
 
-**Punica** 专门为此设计了 kernel：SGMV（Segmented Gather Matrix-Vector multiplication）把 batch 中的请求按适配器分段，在一次 kernel 调用中完成所有段的计算；BGMV 则为每个请求收集它自己的适配器权重，适合 decode 时每个请求只有一个 token 的情况。论文报告，与当时最好的系统相比，同一组 GPU 上的吞吐提高了 12 倍。
+**Punica** 专门为此设计了 kernel：SGMV（Segmented Gather Matrix-Vector multiplication）把一批中的请求按适配器分段，在一次 kernel 调用中完成所有段的计算；BGMV 则为每个请求收集它自己的适配器权重，适合 decode 时每个请求只有一个 token 的情况。论文报告，与当时最好的系统相比，同一组 GPU 上的吞吐提高了 12 倍。
 
 ## 3. 很多个适配器
 
@@ -56,7 +56,7 @@ vllm serve Qwen/Qwen3-8B --enable-lora \
   --max-loras 8 --max-lora-rank 64 --max-cpu-loras 64
 ```
 
-- `--max-loras`：同一个 batch 中最多同时使用几个不同的适配器，显存中为它们预留空间；
+- `--max-loras`：同一批中最多同时使用几个不同的适配器，显存中为它们预留空间；
 - `--max-lora-rank`：支持的最大秩，影响预留的空间和 kernel 的选择；
 - `--max-cpu-loras`：CPU 内存中缓存的适配器数量。
 
@@ -81,9 +81,15 @@ Multi-LoRA 并不是所有微调模型的默认选择：如果每个适配器自
 - **组件**：在 `lora-cost` 中比较"所有线性层"和"只有注意力"两种设置的适配器大小。FFN 在参数中占了多少比例？
 - **GPU**：用 Qwen3-8B 和 4 个随机初始化的 LoRA 适配器，分别以"所有请求使用同一个适配器"和"请求随机使用 4 个适配器"压测，与不加 LoRA 时比较吞吐。
 
+## 小结
+
+- 一个秩 16 的 LoRA 适配器只有几十 MiB，多个适配器可以共用一份基座权重。
+- 难点在批处理：同一批里的请求用不同的适配器，需要 SGMV 这样的 kernel 一次处理多个适配器。
+- 某个适配器的流量大到需要多个副本时，把它合并进基座，作为独立的模型部署。
+
 ## 自测
 
-<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "Qwen3-8B 加一个秩 16、作用于所有线性层的 LoRA 适配器，大约多大？", "options": ["约 8 MiB", "约 80 MiB", "约 800 MiB", "约 8 GiB"], "answer": 1, "explain": "每层 7 个线性层，每个增加 r × (d_in + d_out) 个参数，36 层合计约 4400 万参数，BF16 约 83 MiB。几 GB 的显存就能放下上百个适配器。"}, {"q": "Multi-LoRA 的主要技术难点是什么？", "options": ["适配器太大，放不下", "同一个 batch 中的请求使用不同的适配器，逐个计算会产生大量小矩阵乘法；需要 SGMV 这样的 kernel 一次处理多个适配器", "LoRA 的计算量太大", "适配器无法与 KV Cache 共存"], "answer": 1, "explain": "LoRA 部分的计算量只有基座的百分之几，但如果逐个请求调用，kernel 的启动开销会占主导。Punica 把按适配器分段的计算合并到一次 kernel 调用中。"}, {"q": "某个 LoRA 适配器的流量很大，需要好几个副本。原书建议怎样部署？", "options": ["继续用 Multi-LoRA，增加 max-loras", "把适配器合并进基座模型，作为独立的模型部署，用数据并行扩展", "改用全参数微调", "把它放到 CPU 上运行"], "answer": 1, "explain": "合并后没有任何额外的 kernel 和显存预留，前缀缓存也能正常共享。Multi-LoRA 适合每个适配器流量都不大的情况。"}]'></div>
+<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "Qwen3-8B 加一个秩 16、作用于所有线性层的 LoRA 适配器，大约多大？", "options": ["约 8 MiB", "约 80 MiB", "约 800 MiB", "约 8 GiB"], "answer": 1, "explain": "每层 7 个线性层，每个增加 r × (d_in + d_out) 个参数，36 层合计约 4400 万参数，BF16 约 83 MiB。几 GB 的显存就能放下上百个适配器。"}, {"q": "Multi-LoRA 的主要技术难点是什么？", "options": ["适配器加起来太大，一张卡的显存放不下", "同一批里的请求用不同的适配器，逐个算会产生大量小矩阵乘法", "LoRA 的计算量太大", "每个适配器都要一份独立的 KV Cache，无法与基座的缓存共存，显存很快耗尽"], "answer": 1, "explain": "LoRA 部分的计算量只有基座的百分之几，但如果逐个请求调用，kernel 的启动开销会占主导。Punica 把按适配器分段的计算合并到一次 kernel 调用中。"}, {"q": "某个 LoRA 适配器的流量很大，需要好几个副本。原书建议怎样部署？", "options": ["继续用 Multi-LoRA，把 max-loras 调大，让每个副本多放几个适配器", "把适配器合并进基座模型，作为独立的模型部署，用数据并行扩展", "改用全参数微调，再把模型量化到 4 位", "把它放到 CPU 上运行"], "answer": 1, "explain": "合并后没有任何额外的 kernel 和显存预留，前缀缓存也能正常共享。Multi-LoRA 适合每个适配器流量都不大的情况。"}]'></div>
 
 ## 延伸阅读
 

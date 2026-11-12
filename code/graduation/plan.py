@@ -3,10 +3,13 @@
 搜索的维度：
 - 实例数（每个实例一张 H100，部署 Qwen3-8B）
 - 权重精度：BF16，或 FP8（权重字节减半，线性层的算力按两倍计，KV 仍为 BF16）
-- 路由：最少负载，或缓存感知
+- 路由：最少负载，或缓存感知（聚合与 PD 分离都搜索两种路由；PD 分离时路由作用于 prefill 实例）
 - 部署方式：聚合，或 PD 分离（P:D 取 1:N-1 到 N/2:N/2）
 
-对每个方案跑一遍模拟，计算 goodput（同时满足 TTFT 和 TPOT 目标的请求比例），
+对每个方案跑一遍模拟，计算 goodput（同时满足 TTFT 和 TPOT 目标的请求比例）。
+表中的 TPOT P99 是各请求平均 token 间隔的 99 分位，与 SLO 中的 TPOT 口径一致；
+单个 token 间隔（ITL）的尾部会更高，见 0.8 节。
+
 报告满足 goodput 目标的方案中卡数最少的几个，以及每百万输出 token 的成本。
 
     python code/graduation/plan.py                          # 默认：多租户聊天负载，峰值 48 请求/秒
@@ -28,7 +31,7 @@ from cluster.instance import Instance  # noqa: E402
 from cluster.pd import DisaggCluster  # noqa: E402
 from cluster.router import CacheAware, LeastLoad  # noqa: E402
 from cluster.sim import Cluster, goodput  # noqa: E402
-from cluster.workload import long_prompt, multi_tenant  # noqa: E402
+from cluster.workload import long_prompt, multi_tenant, percentile  # noqa: E402
 
 
 class FP8Model(ModelSpec):
@@ -62,9 +65,10 @@ def run_one(a, n, fp8, router, pd_split):
     res = c.run(reqs)
     out_tokens = sum(r.output_len for r in res["_requests"])
     span = max(r.finish for r in res["_requests"]) - min(r.arrival for r in res["_requests"])
+    tpot = [(r.finish - r.first_token) / max(1, len(r.token_times) - 1) for r in res["_requests"]]
     return {
         "goodput": goodput(res, a.ttft, a.tpot),
-        "ttft99": res["TTFT_P99"], "itl99": res["ITL_P99"], "hit": res["命中率"],
+        "ttft99": res["TTFT_P99"], "tpot99": percentile(tpot, 99), "hit": res["命中率"],
         "tok_s": out_tokens / span,
     }
 
@@ -87,21 +91,21 @@ def main():
 
     print(f"负载：{'多租户聊天' if a.workload == 'chat' else '长输入'}，{a.rate} 请求/秒；"
           f"SLO：TTFT ≤ {a.ttft * 1e3:.0f} ms，TPOT ≤ {a.tpot * 1e3:.0f} ms，goodput ≥ {a.target:.0%}\n")
-    print(f"{'卡数':>4}  {'精度':<5}{'路由':<8}{'部署':<7}{'goodput':>8}{'TTFT P99':>10}{'ITL P99':>9}{'命中率':>7}"
+    print(f"{'卡数':>4}  {'精度':<5}{'路由':<8}{'部署':<7}{'goodput':>8}{'TTFT P99':>10}{'TPOT P99':>9}{'命中率':>7}"
           f"{'输出 token/s':>13}{'$/百万 token':>13}")
     t0 = time.time()
     found = []
     for n in range(1, a.max_gpus + 1):
         configs = [(fp8, r, None) for fp8 in (False, True) for r in ("least", "cache")]
         if n >= 2:
-            configs += [(fp8, "least", p) for fp8 in (False, True) for p in range(1, n // 2 + 1)]
+            configs += [(fp8, r, p) for fp8 in (False, True) for r in ("least", "cache") for p in range(1, n // 2 + 1)]
         for fp8, router, pd_split in configs:
             m = run_one(a, n, fp8, router, pd_split)
             ok = m["goodput"] >= a.target
             cost = a.gpu_hour * n / 3600 / m["tok_s"] * 1e6
             dep = f"{pd_split}P{n - pd_split}D" if pd_split else "聚合"
             print(f"{n:>4}  {'FP8' if fp8 else 'BF16':<5}{'缓存感知' if router == 'cache' else '最少负载':<6}{dep:<6}"
-                  f"{m['goodput']:>8.2f}{m['ttft99'] * 1e3:>8.0f} ms{m['itl99'] * 1e3:>7.1f} ms{m['hit']:>7.2f}"
+                  f"{m['goodput']:>8.2f}{m['ttft99'] * 1e3:>8.0f} ms{m['tpot99'] * 1e3:>7.1f} ms{m['hit']:>7.2f}"
                   f"{m['tok_s']:>13.0f}{cost:>13.2f}{'  ✓' if ok else ''}")
             if ok:
                 found.append((n, cost, fp8, router, dep))

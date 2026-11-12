@@ -466,7 +466,7 @@
           <div class="lw-stat info"><div class="lw-stat-label">${st.budget} GB 能放下</div><div class="lw-stat-value">${fit} 个</div></div>
           <div class="lw-stat"><div class="lw-stat-label">每个 token 增加的计算</div><div class="lw-stat-value">${((loraParams / baseParams) * 100).toFixed(2)}%</div><div class="lw-stat-sub">相对这些线性层本身</div></div>
         </div>
-        <div class="lw-callout">适配器很小，计算量的增加也只有百分之一左右，难点在于同一个 batch 中的请求用的是不同的适配器：每个请求的 $x$ 要乘以它自己的 $BA$。Punica 的 SGMV kernel 把这些小矩阵乘法合并成一次调用，否则逐个适配器计算会产生大量的小 kernel（3.3 节）。</div>`;
+        <div class="lw-callout">适配器很小，计算量的增加也只有百分之一左右，难点在于同一批中的请求用的是不同的适配器：每个请求的 $x$ 要乘以它自己的 $BA$。Punica 的 SGMV kernel 把这些小矩阵乘法合并成一次调用，否则逐个适配器计算会产生大量的小 kernel（3.3 节）。</div>`;
     }
     $('[data-model]').addEventListener('change', (e) => { st.model = e.target.value; update(); });
     $('[data-r]').addEventListener('input', (e) => { st.rank = 2 ** +e.target.value; update(); });

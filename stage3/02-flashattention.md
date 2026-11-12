@@ -76,7 +76,7 @@ FlashAttention 的计算量并没有减少，反而略有增加（修正系数�
 | 版本 | 主要改进 |
 |---|---|
 | FlashAttention（2022） | 分块与在线 softmax，融合整个注意力 |
-| FlashAttention-2（2023） | 减少矩阵乘以外的运算；除了按头和 batch 并行，也按查询块并行，长序列时也能用满 GPU；改进线程束之间的分工。在 A100 上达到峰值算力的 50% 到 73% |
+| FlashAttention-2（2023） | 减少矩阵乘以外的运算；除了按头和批并行，也按查询块并行，长序列时也能用满 GPU；改进线程束之间的分工。在 A100 上达到峰值算力的 50% 到 73% |
 | FlashAttention-3（2024） | 针对 Hopper：用 wgmma 和 TMA 指令；生产者、消费者线程束分工，让 softmax 与矩阵乘重叠执行；支持 FP8。在 H100 上 FP16 达到约 740 TFLOPS，峰值的 75% |
 | FlashAttention-4（2025） | 针对 Blackwell，用 CuTe DSL 编写 |
 
@@ -90,7 +90,7 @@ FlashAttention 的计算量并没有减少，反而略有增加（修正系数�
 前面讨论的都是 prefill：很多查询对很多 key。decode 时每个请求只有一个查询，情况完全不同：
 
 - **算术强度很低**。一个查询对 $N$ 个 key，读 $2Nd$ 个数，只做约 $4Nd$ 次运算。这完全是带宽瓶颈，目标是让读取速度接近峰值带宽。
-- **并行度不够**。按"每个请求的每个头一个线程块"来分，batch 小、上下文长时，线程块的数量远少于 SM 的数量。比如 batch 为 1、8 个 KV 头时只有 8 个线程块，H100 有 132 个 SM，大部分闲着。
+- **并行度不够**。按"每个请求的每个头一个线程块"来分，批小、上下文长时，线程块的数量远少于 SM 的数量。比如批大小为 1、8 个 KV 头时只有 8 个线程块，H100 有 132 个 SM，大部分闲着。
 
 **FlashDecoding**（2023）的办法是沿 KV 的长度再切分：把一个请求的 KV 分成若干段，每段由一个线程块独立计算部分结果 $(m_s, \ell_s, o_s)$，最后再合并。合并用的还是在线 softmax 的公式：
 
@@ -100,7 +100,7 @@ $$
 
 论文报告长序列 decode 时最多快 8 倍。vLLM、SGLang 的 decode kernel 都采用了这种切分。
 
-decode 还要处理分页的 KV Cache（[1.3 节](stage1/03-paged-attention-vllm.md)）：一个请求的 KV 分散在不连续的物理块里，kernel 按块表找到每一块的位置。[项目 3](stage3/boss-kernel-forge.md) 的第 5 步就是写这样一个 kernel，它和项目 1 的 KV 布局相同。
+decode 还要处理分页的 KV Cache（[1.3 节](stage1/03-paged-attention-vllm.md)）：一个请求的 KV 分散在不连续的物理块里，kernel 按块表找到每一块的位置。[项目 3](stage3/project-kernel-forge.md) 的第 5 步就是写这样一个 kernel，它和项目 1 的 KV 布局相同。
 
 ## 6. 推理引擎中的注意力后端
 
@@ -133,9 +133,16 @@ FORGE_IMPL=solution python -m pytest -q tests -k "step03 or step04 or step05"
 
 有 GPU 时，`bench.py` 会把它们与 PyTorch 的 `scaled_dot_product_attention` 比较。对于这个只有几十行的教学实现，能达到 PyTorch 速度的一半就很不错了，差距主要来自前面表格里 FlashAttention-2、3 的那些优化。
 
+## 小结
+
+- FlashAttention 不减少计算量，减少的是显存读写：中间矩阵 S、P 不写入显存，额外显存只有 $O(N)$。
+- 在线 softmax 分块累加：最大值从 $m$ 更新为 $m_{\text{new}}$ 时，已累加的量乘以 $e^{m - m_{\text{new}}}$。
+- 因果掩码下，完全位于对角线右上方的块整块跳过，计算量约减半。
+- decode 时批小、上下文长，要沿 KV 的长度切段并行（FlashDecoding），最后用 log-sum-exp 合并。
+
 ## 自测
 
-<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "在线 softmax 处理新的一块时，最大值从 &#36;m&#36; 变成了 &#36;m_{\\text{new}} > m&#36;。已经累加的 &#36;\\ell&#36; 要怎样处理？", "options": ["清零重新累加", "乘以 &#36;e^{m - m_{\\text{new}}}&#36;", "乘以 &#36;e^{m_{\\text{new}} - m}&#36;", "不需要处理"], "answer": 1, "explain": "之前的每一项都是 &#36;e^{s_j - m}&#36;，换成新基准后应为 &#36;e^{s_j - m_{\\text{new}}} = e^{s_j - m} \\cdot e^{m - m_{\\text{new}}}&#36;。未归一化的输出 &#36;o&#36; 也乘以同一个系数。"}, {"q": "FlashAttention 相比标准实现，主要减少了什么？", "options": ["浮点运算次数", "显存读写量和显存占用：S、P 从不写入显存，额外显存只有 O(N)", "KV Cache 的大小", "模型参数量"], "answer": 1, "explain": "计算量没有减少，甚至略有增加。注意力在标准实现下受限于中间矩阵的显存读写，FlashAttention 让这部分读写消失了。"}, {"q": "batch 为 1、上下文 64K 的 decode，如果每个请求的每个 KV 头只分配一个线程块，会有什么问题？FlashDecoding 怎样解决？", "options": ["显存不够；把 KV 卸载到 CPU", "线程块太少，大部分 SM 闲置；沿 KV 长度切成多段并行计算，最后用 log-sum-exp 合并", "精度不够；改用 FP32", "没有问题"], "answer": 1, "explain": "每段算出自己的 &#36;(m_s, \\ell_s, o_s)&#36;，合并时按 &#36;e^{m_s - m}&#36; 加权，与在线 softmax 的修正完全相同。"}, {"q": "因果掩码下，FlashAttention 为什么能把计算量减少约一半？", "options": ["因为 softmax 只需要算一半", "完全位于对角线右上方的块被整块跳过，不需要读入对应的 K、V，也不做计算", "因为 V 不需要读取", "因为可以用 FP8"], "answer": 1, "explain": "查询块只需要遍历到它能看到的最远位置。只有跨过对角线的块需要逐元素加掩码。"}]'></div>
+<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "在线 softmax 处理新的一块时，最大值从 &#36;m&#36; 变成了 &#36;m_{\\text{new}} > m&#36;。已经累加的 &#36;\\ell&#36; 要怎样处理？", "options": ["清零重新累加", "乘以 &#36;e^{m - m_{\\text{new}}}&#36;", "乘以 &#36;e^{m_{\\text{new}} - m}&#36;", "不需要处理"], "answer": 1, "explain": "之前的每一项都是 &#36;e^{s_j - m}&#36;，换成新基准后应为 &#36;e^{s_j - m_{\\text{new}}} = e^{s_j - m} \\cdot e^{m - m_{\\text{new}}}&#36;。未归一化的输出 &#36;o&#36; 也乘以同一个系数。"}, {"q": "FlashAttention 相比标准实现，主要减少了什么？", "options": ["浮点运算的次数：分块计算之后，大约有一半的乘加运算可以直接跳过不做", "显存读写量和显存占用：S、P 从不写入显存，额外显存只有 O(N)", "KV Cache 的大小：分块之后每个块只存一份 K、V", "模型参数量"], "answer": 1, "explain": "计算量没有减少，甚至略有增加。注意力在标准实现下受限于中间矩阵的显存读写，FlashAttention 让这部分读写消失了。"}, {"q": "批大小为 1、上下文 64K 的 decode，如果每个请求的每个 KV 头只分配一个线程块，会有什么问题？FlashDecoding 怎样解决？", "options": ["一个线程块放不下 64K 的 KV，显存不够；把 KV 卸载到 CPU", "线程块太少，多数 SM 闲置；沿 KV 长度切段并行，再合并", "FP16 累加 64K 项精度不够；改用 FP32 做归一化", "没有问题"], "answer": 1, "explain": "每段算出自己的 &#36;(m_s, \\ell_s, o_s)&#36;，合并时按 &#36;e^{m_s - m}&#36; 加权，与在线 softmax 的修正完全相同。"}, {"q": "因果掩码下，FlashAttention 为什么能把计算量减少约一半？", "options": ["softmax 的归一化项只需要算下三角的一半，另一半可以按对称性直接复用结果", "完全位于对角线右上方的块被整块跳过，不需要读入对应的 K、V，也不做计算", "因为因果掩码下每个查询只需要读 K，不需要读 V", "因为可以用 FP8"], "answer": 1, "explain": "查询块只需要遍历到它能看到的最远位置。只有跨过对角线的块需要逐元素加掩码。"}]'></div>
 
 ## 延伸阅读
 

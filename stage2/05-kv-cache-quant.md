@@ -14,7 +14,7 @@ $$
 
 32 个并发请求、每个 8K token，共约 26 万个 token，KV Cache 约 36 GiB，是权重（约 16 GB）的两倍多。量化 KV Cache 有两方面的收益：
 
-- **容量**。FP8 让同样的显存多存一倍的 token，能支持更大的 batch 或更长的上下文，前缀缓存（[1.4 节](stage1/04-prefix-caching.md)）也能保留更多内容。
+- **容量**。FP8 让同样的显存多存一倍的 token，能支持更大的批或更长的上下文，前缀缓存（[1.4 节](stage1/04-prefix-caching.md)）也能保留更多内容。
 - **带宽**。decode 阶段每一步都要把所有请求的 KV Cache 从显存读一遍。上面的例子中，每一步读 KV 的字节数已经超过了读权重的字节数。KV 的字节数减半，注意力部分的读取量也减半。
 
 原书认为，KV Cache 量化不会明显降低延迟，因为注意力计算仍是高精度的，量化的 KV 读出来以后还要反量化。这要分两种情况：如果注意力的 kernel 直接读取低精度的 KV，在寄存器里反量化，那么显存读取量确实减少了，长上下文的 decode 会变快；如果先把整个 KV 反量化到一块 BF16 的缓冲区再计算，收益就只剩容量了。vLLM 和 SGLang 的注意力 kernel 都属于前一种。
@@ -65,7 +65,7 @@ FP8 之后，再往下是 INT4、INT2。到这个位数，量化的粒度就变�
 
 4 位时，K 按通道量化的误差比按 token 小约 20 倍；V 则相反，按 token 更好。到 2 位时，K 按 token 量化的相对均方误差接近 0.5，几乎已经不可用。
 
-按通道量化 K 有一个工程上的问题：KV Cache 是逐个 token 追加的，而按通道的 scale 要在多个 token 上统计。KIVI 的做法是把 token 按每 32 个分成一组，一组凑满了再一起量化，最近还没凑满的 token 以及一段固定长度的最新 token 保持 FP16。论文在 2 位下精度几乎无损，峰值显存降低了 2.6 倍（含权重），batch 可以增大到原来的 4 倍，吞吐提高 2.35 到 3.47 倍。
+按通道量化 K 有一个工程上的问题：KV Cache 是逐个 token 追加的，而按通道的 scale 要在多个 token 上统计。KIVI 的做法是把 token 按每 32 个分成一组，一组凑满了再一起量化，最近还没凑满的 token 以及一段固定长度的最新 token 保持 FP16。论文在 2 位下精度几乎无损，峰值显存降低了 2.6 倍（含权重），批可以增大到原来的 4 倍，吞吐提高 2.35 到 3.47 倍。
 
 KVQuant 进一步发现，K 的离群通道在 RoPE 之前更明显、更规整。RoPE 把每两个通道配成一对做旋转，会把一个通道的离群值分摊到它配对的通道上，而且旋转角度随位置变化。所以 KVQuant 在 RoPE 之前量化 K，计算注意力时再对反量化后的 K 应用 RoPE。
 
@@ -100,9 +100,15 @@ QUANTLAB_IMPL=solution python run.py --model /tmp/tiny-lm --data data --kv-bits 
 
 8 位几乎无损。4 位、3 位时 K 的两种方向差别不大，到 2 位时按通道才显出优势。原因和前几节一样：统计这个小模型 K 的各通道最大值，最大的通道也只是中位数的 2 到 3 倍，没有真实大模型中那样突出的离群通道。在 GPU 上，可以用同样的钩子对 Qwen3-0.6B 或 Qwen3-8B 做这个实验，再与 vLLM 的 FP8 KV Cache 对比。
 
+## 小结
+
+- FP8 的 KV Cache 让能缓存的 token 数翻倍。注意力 kernel 直接读 FP8 时，每一步读取的字节也减半。
+- 更低的位数下，K 和 V 要分开处理：K 按通道量化，V 按 token 量化（KIVI）。
+- 按通道的 scale 要在一组 token 上统计，所以最近的 token 先保持全精度，凑满一组再量化。
+
 ## 自测
 
-<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "Qwen3-8B 有 36 层、8 个 KV 头、每头 128 维。BF16 下每个 token 的 KV Cache 约多大？", "options": ["约 36 KiB", "约 72 KiB", "约 144 KiB", "约 288 KiB"], "answer": 2, "explain": "K 和 V 各一份：&#36;2 \\times 36 \\times 8 \\times 128 \\times 2&#36; 字节，约 144 KiB。FP8 时减半为 72 KiB，同样的显存能多存一倍的 token。"}, {"q": "长上下文、高并发的 decode 中，FP8 KV Cache 除了节省显存，还可能带来什么收益？", "options": ["没有其他收益，注意力仍是 BF16 计算", "如果注意力 kernel 直接读取 FP8 的 KV，每一步从显存读取的字节数减半，decode 变快", "让 prefill 的计算量减半", "让模型权重也变成 FP8"], "answer": 1, "explain": "decode 阶段注意力是带宽瓶颈，每一步都要读一遍所有的 KV。只要 kernel 读的是低精度数据、在寄存器里反量化，读取量就减少了，即使计算本身仍用 BF16。"}, {"q": "KIVI 为什么让 K 按通道量化、V 按 token 量化？", "options": ["K 的维度比 V 小", "K 有少数在所有 token 上都很大的固定通道；V 没有，而且注意力输出是各 token 的 V 的加权和，按 token 量化让误差局限在各自的行", "这样实现起来最简单", "V 需要更多的位数"], "answer": 1, "explain": "K 按 token 量化时，每个 token 的 scale 都被离群通道决定；按通道就能把离群通道隔离开。V 则相反，按 token 量化更好。"}, {"q": "按通道量化 K 时，推理过程中会遇到什么工程问题？KIVI 怎样处理？", "options": ["无法使用 GPU，只能在 CPU 上量化", "KV 逐个 token 追加，按通道的 scale 需要多个 token 统计；KIVI 把 token 分组，凑满一组再量化，最近的 token 保持 FP16", "需要在每一步重新量化全部历史 token", "需要重新训练模型"], "answer": 1, "explain": "一个通道的 scale 要在一组 token 上统计。KIVI 每 32 个 token 一组，尚未凑满的和最近一段 token 用全精度保存，这一小部分的显存开销可以忽略。"}]'></div>
+<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "Qwen3-8B 有 36 层、8 个 KV 头、每头 128 维。BF16 下每个 token 的 KV Cache 约多大？", "options": ["约 36 KiB", "约 72 KiB", "约 144 KiB", "约 288 KiB"], "answer": 2, "explain": "K 和 V 各一份：&#36;2 \\times 36 \\times 8 \\times 128 \\times 2&#36; 字节，约 144 KiB。FP8 时减半为 72 KiB，同样的显存能多存一倍的 token。"}, {"q": "长上下文、高并发的 decode 中，FP8 KV Cache 除了节省显存，还可能带来什么收益？", "options": ["没有其他收益，注意力仍然要按 BF16 计算，每一步的耗时不会变化", "kernel 直接读 FP8 的 KV 时，每步读取的字节减半", "让 prefill 的计算量减半，因为写入的 KV 变小了", "让模型权重也变成 FP8"], "answer": 1, "explain": "decode 阶段注意力是带宽瓶颈，每一步都要读一遍所有的 KV。只要 kernel 读的是低精度数据、在寄存器里反量化，读取量就减少了，即使计算本身仍用 BF16。"}, {"q": "KIVI 为什么让 K 按通道量化、V 按 token 量化？", "options": ["K 的维度比 V 小得多，按通道量化时 scale 的存储开销才可以接受", "K 有少数固定的大通道，V 的误差按 token 才能局限在各自的行", "这样两种 scale 可以共用一份存储，实现起来最简单", "V 需要更多的位数"], "answer": 1, "explain": "K 按 token 量化时，每个 token 的 scale 都被离群通道决定；按通道就能把离群通道隔离开。V 则相反，按 token 量化更好。"}, {"q": "按通道量化 K 时，推理过程中会遇到什么工程问题？KIVI 怎样处理？", "options": ["无法使用 GPU，只能在 CPU 上量化", "按通道的 scale 要攒够一组 token 才能统计，凑满前先保持 FP16", "每追加一个 token 都要重新量化全部历史 token，KIVI 把它放到空闲时做", "需要重新训练模型，让它适应按通道量化后的 K"], "answer": 1, "explain": "一个通道的 scale 要在一组 token 上统计。KIVI 每 32 个 token 一组，尚未凑满的和最近一段 token 用全精度保存，这一小部分的显存开销可以忽略。"}]'></div>
 
 ## 延伸阅读
 

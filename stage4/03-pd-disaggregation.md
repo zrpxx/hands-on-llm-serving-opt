@@ -11,7 +11,7 @@ PD 分离（Prefill-Decode Disaggregation）的做法是把两个阶段放到不
 把两个阶段拆开有四点直接的好处：
 
 - **TTFT 和 ITL 可以分别优化。** 不同应用的输入输出比例相差很大（原书图 7-14）。输入长、对首 token 敏感的应用，可以多配 prefill 实例；输出长、对流畅度敏感的应用，可以多配 decode 实例。decode 不再被 prefill 打断，ITL 更稳定。
-- **两个阶段可以分别调参。** prefill 可以用足够大的 batch 让 Tensor Core 跑满；decode 可以把 batch 调到在满足 ITL 的前提下尽量大。两者甚至可以用不同的并行方式，比如 prefill 用 TP、decode 用更大的 EP（[4.2 节](stage4/02-expert-parallelism.md)）。
+- **两个阶段可以分别调参。** prefill 可以用足够大的批让 Tensor Core 跑满；decode 可以把批大小调到在满足 ITL 的前提下尽量大。两者甚至可以用不同的并行方式，比如 prefill 用 TP、decode 用更大的 EP（[4.2 节](stage4/02-expert-parallelism.md)）。
 - **可以用不同的硬件。** prefill 需要算力，decode 需要显存容量和带宽。H100 和 H200 的算力相同，但 H200 的显存更大、带宽更高（141 GB、4.8 TB/s 对 80 GB、3.35 TB/s），因此 H100 适合 prefill、H200 适合 decode；对 decode 要求不高时，也可以选用性价比更高的 L40S。
 - **可以分别扩缩容。** prefill 直接面对新到达的请求，负载波动大，可以更积极地扩缩；decode 的负载由正在生成的请求决定，相对平稳。
 
@@ -33,7 +33,7 @@ flowchart LR
   D2 --> C
 ```
 
-实际的系统还要处理很多细节：prefill 实例怎样选、decode 实例怎样选、KV 传到一半失败了怎么办、decode 实例的 KV 空间不够时怎么排队。[项目 4](stage4/boss-cluster-commander.md) 的模拟器实现了一个简化的版本。
+实际的系统还要处理很多细节：prefill 实例怎样选、decode 实例怎样选、KV 传到一半失败了怎么办、decode 实例的 KV 空间不够时怎么排队。[项目 4](stage4/project-cluster-commander.md) 的模拟器实现了一个简化的版本。
 
 ## 3. KV 传输
 
@@ -127,9 +127,16 @@ Kimi 的 Mooncake 是另一个有代表性的设计：它以 KV Cache 为中心�
 - **CPU**：修改 `run.py`，让 prefill 实例用 H100、decode 实例用 L40S（`costmodel.py` 中已经定义），观察 ITL 的变化。这是原书提到的异构部署。
 - **GPU（2 张卡）**：按 vLLM 文档中的 PD 分离示例，在两张卡上启动 1P1D，与两个聚合实例对比 ITL P99。
 
+## 小结
+
+- 聚合部署下，即使开了 chunked prefill，混进 prefill 的那些步仍会拖慢 decode，表现为 ITL 的尾部变长。
+- PD 分离把两个阶段放到不同的实例上，代价是要传 KV：8B 模型、每秒 16 个 10K 输入的请求，约需 25 GB/s。
+- 逐层传输让传输与 prefill 后面各层的计算重叠，结束时只剩最后一层没传。
+- PD 分离增加了复杂度，P 与 D 的配比要随负载调整。模型大、负载重、需要分别调节 TTFT 和 ITL 时才值得用。
+
 ## 自测
 
-<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "聚合部署开启了 chunked prefill，ITL 的中位数只有 9 毫秒，P99 却有 60 毫秒。最可能的原因是：", "options": ["KV Cache 不够", "部分 decode 步里混进了 prefill 的 token，这些步变慢，正在 decode 的请求都被拖慢", "网络延迟", "采样太慢"], "answer": 1, "explain": "chunked prefill 限制了每步 prefill 的 token 数，但只要 prefill 与 decode 在同一组 GPU 上，就会有部分步变慢。PD 分离彻底消除了这种干扰。"}, {"q": "一个 8B 模型每秒处理 16 个输入约 10K token 的请求，PD 分离时大约需要多大的 KV 传输带宽？", "options": ["约 0.25 GB/s", "约 2.5 GB/s", "约 25 GB/s", "约 250 GB/s"], "answer": 2, "explain": "每个 token 的 KV 约 0.13 MB，10K token 约 1.3 GB，乘以每秒 16 个请求，约 20 到 25 GB/s。NVLink 和 RDMA 都能承受，没有 RDMA 的跨机网络就不够了。"}, {"q": "逐层传输 KV 为什么能减少 PD 分离的开销？", "options": ["它减少了要传的数据量", "每算完一层就开始传这一层的 KV，传输与后面各层的计算重叠，prefill 结束时只剩最后一层还没传", "它让 decode 不需要 KV", "它使用了更快的网络"], "answer": 1, "explain": "数据量不变，但大部分传输被藏在了 prefill 的计算后面。前提是链路有余量；链路被占满时，传输仍然要排队。"}, {"q": "关于什么时候使用 PD 分离，原书的建议是：", "options": ["所有部署都应该默认使用", "只在模型大、负载重、需要分别精细调节 TTFT 和 ITL 时使用，小模型和轻负载坚持聚合部署", "只在 CPU 上使用", "只在单卡上使用"], "answer": 1, "explain": "PD 分离增加了部署复杂度，需要高速网络，配比也要随负载调整。配比不当时，效果可能比聚合部署更差。"}]'></div>
+<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "聚合部署开启了 chunked prefill，ITL 的中位数只有 9 毫秒，P99 却有 60 毫秒。最可能的原因是：", "options": ["KV Cache 不够，部分请求被抢占后重新 prefill，恢复时出现停顿", "部分 decode 步里混进了 prefill 的 token，这些步变慢了", "客户端与服务之间的网络偶尔出现延迟抖动", "采样太慢"], "answer": 1, "explain": "chunked prefill 限制了每步 prefill 的 token 数，但只要 prefill 与 decode 在同一组 GPU 上，就会有部分步变慢。PD 分离彻底消除了这种干扰。"}, {"q": "一个 8B 模型每秒处理 16 个输入约 10K token 的请求，PD 分离时大约需要多大的 KV 传输带宽？", "options": ["约 0.25 GB/s", "约 2.5 GB/s", "约 25 GB/s", "约 250 GB/s"], "answer": 2, "explain": "每个 token 的 KV 约 0.13 MB，10K token 约 1.3 GB，乘以每秒 16 个请求，约 20 到 25 GB/s。NVLink 和 RDMA 都能承受，没有 RDMA 的跨机网络就不够了。"}, {"q": "逐层传输 KV 为什么能减少 PD 分离的开销？", "options": ["它只传每层 KV 中被注意力实际用到的部分，要传的数据量减少了", "每算完一层就传这一层的 KV，传输与后面各层的计算重叠", "它让 decode 不需要 KV", "它为 KV 传输单独使用了一条更快的网络"], "answer": 1, "explain": "数据量不变，但大部分传输被藏在了 prefill 的计算后面。前提是链路有余量；链路被占满时，传输仍然要排队。"}, {"q": "关于什么时候使用 PD 分离，原书的建议是：", "options": ["只要有两张以上的卡就应该默认使用，分离之后两个阶段互不干扰，没有代价", "只在模型大、负载重、需要分别精细调节 TTFT 和 ITL 时使用", "只在 CPU 上使用", "只在单卡部署、显存特别紧张的时候使用"], "answer": 1, "explain": "PD 分离增加了部署复杂度，需要高速网络，配比也要随负载调整。配比不当时，效果可能比聚合部署更差。"}]'></div>
 
 ## 延伸阅读
 

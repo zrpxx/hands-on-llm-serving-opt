@@ -174,10 +174,10 @@
     container.innerHTML = `
       <div class="lw-card">
         <div class="lw-header"><h4 class="lw-title">Attention 与 FFN 分离后的微批流水线</h4></div>
-        <p class="lw-subtitle">一组卡只算 Attention，另一组只算 FFN（MoE）。每一层的数据要先发给 FFN 一侧，算完再发回来。只有一个 batch 时，一侧计算，另一侧就在等。把 batch 切成几个微批，就能让两侧交替工作，同时用计算掩盖通信。图中只画了 ${LAYERS} 层，流水线首尾的填充和排空占比偏大；实际模型有几十层，利用率会更高。时间单位任意。</p>
+        <p class="lw-subtitle">一组卡只算 Attention，另一组只算 FFN（MoE）。每一层的数据要先发给 FFN 一侧，算完再发回来。只有一批时，一侧计算，另一侧就在等。把批切成几个微批，就能让两侧交替工作，同时用计算掩盖通信。图中只画了 ${LAYERS} 层，流水线首尾的填充和排空占比偏大；实际模型有几十层，利用率会更高。时间单位任意。</p>
         <div class="lw-controls">
-          ${slider('Attention 每层耗时（整个 batch）', 'ta', 1, 10, 0.5, st.ta)}
-          ${slider('FFN 每层耗时（整个 batch）', 'tf', 1, 10, 0.5, st.tf)}
+          ${slider('Attention 每层耗时（整批）', 'ta', 1, 10, 0.5, st.ta)}
+          ${slider('FFN 每层耗时（整批）', 'tf', 1, 10, 0.5, st.tf)}
           ${slider('单向通信耗时（每个微批）', 'comm', 0, 4, 0.25, st.comm)}
           ${slider('微批数', 'mb', 1, 4, 1, st.mb)}
         </div>
@@ -219,7 +219,7 @@
           <div class="lw-stat"><div class="lw-stat-label">FFN 卡的利用率</div><div class="lw-stat-value">${(uf * 100).toFixed(0)}%</div></div>
           <div class="lw-stat info"><div class="lw-stat-label">总耗时 / 理想值</div><div class="lw-stat-value">${(total / ideal).toFixed(2)}</div><div class="lw-stat-sub">理想值：较慢一侧一直在算</div></div>
         </div>
-        <div class="lw-callout">${m === 1 ? '只有一个 batch 时，两侧轮流空闲，通信也完全暴露在关键路径上。' : Math.abs(st.ta - st.tf) / Math.max(st.ta, st.tf) > 0.3 ? '两侧的耗时相差较大，较快的一侧仍然要等。实际部署中要调整 Attention 卡和 FFN 卡的数量之比，让两侧每层的耗时接近。' : st.comm * 2 > Math.max(st.ta, st.tf) / m * (m - 1) ? '微批变小后，每个微批的计算已经藏不住通信，继续增加微批数也没有用，还会让每次计算的效率下降。' : '两侧耗时接近、通信被计算掩盖时，两边都接近满负荷。这就是 MegaScale-Infer 中 ping-pong 流水线的思路。'}</div>`;
+        <div class="lw-callout">${m === 1 ? '只有一批时，两侧轮流空闲，通信也完全暴露在关键路径上。' : Math.abs(st.ta - st.tf) / Math.max(st.ta, st.tf) > 0.3 ? '两侧的耗时相差较大，较快的一侧仍然要等。实际部署中要调整 Attention 卡和 FFN 卡的数量之比，让两侧每层的耗时接近。' : st.comm * 2 > Math.max(st.ta, st.tf) / m * (m - 1) ? '微批变小后，每个微批的计算已经藏不住通信，继续增加微批数也没有用，还会让每次计算的效率下降。' : '两侧耗时接近、通信被计算掩盖时，两边都接近满负荷。这就是 MegaScale-Infer 中 ping-pong 流水线的思路。'}</div>`;
     }
     ['ta', 'tf', 'comm', 'mb'].forEach((k) => $(`[data-${k}]`).addEventListener('input', (e) => { st[k] = +e.target.value; update(); }));
     update();
@@ -235,7 +235,7 @@
         <div class="lw-header"><h4 class="lw-title">固定草稿长度，还是按置信度决定</h4></div>
         <p class="lw-subtitle">与 <code>code/stage6/mtp_sim.py</code> 的模型相同：8B 模型、H100，读一遍权重约 4.8 ms，一步验证的 token 总数超过约 180 时开始受算力限制。每段内容好猜的程度不同，草稿模块给出带噪声的置信度。折线是按置信度决定草稿长度时的加速比随阈值的变化，横线是固定 K 中最好的一个。</p>
         <div class="lw-controls">
-          ${slider('batch 大小', 'logb', 0, 9, 1, st.logb)}
+          ${slider('批大小', 'logb', 0, 9, 1, st.logb)}
           ${slider('置信度估计的噪声', 'noise', 0, 0.4, 0.05, st.noise)}
         </div>
         <div data-res></div>
@@ -298,7 +298,7 @@
           <div class="lw-stat"><div class="lw-stat-label">最好的固定 K</div><div class="lw-stat-value">${bestFixed[1].toFixed(2)} 倍</div><div class="lw-stat-sub">K = ${bestFixed[0]}</div></div>
           <div class="lw-stat info"><div class="lw-stat-label">按置信度，最好的阈值</div><div class="lw-stat-value">${bestConf[1].toFixed(2)} 倍</div><div class="lw-stat-sub">阈值 ${bestConf[0]}</div></div>
         </div>
-        <div class="lw-callout">${verdict ? 'batch 已经大到 GPU 受算力限制，验证任何草稿都要付出与不用投机时相同的计算，投机解码本身不再划算。阈值调到最高（几乎不起草），按置信度的策略会退化为不用投机。' : B <= 16 ? 'batch 小时 GPU 受带宽限制，多验证几个 token 几乎不花时间，草稿越长越好，阈值越低越好。' : '随着 batch 增大，最优的固定 K 变小，最优的阈值变高：被拒绝的草稿开始占用宝贵的算力。按置信度决定，把验证留给有把握的序列。'}${st.noise >= 0.3 ? '置信度的噪声很大时，它提供的信息有限，与固定 K 的差距也随之缩小。' : ''}</div>`;
+        <div class="lw-callout">${verdict ? '批已经大到 GPU 受算力限制，验证任何草稿都要付出与不用投机时相同的计算，投机解码本身不再划算。阈值调到最高（几乎不起草），按置信度的策略会退化为不用投机。' : B <= 16 ? '批小时 GPU 受带宽限制，多验证几个 token 几乎不花时间，草稿越长越好，阈值越低越好。' : '随着批增大，最优的固定 K 变小，最优的阈值变高：被拒绝的草稿开始占用宝贵的算力。按置信度决定，把验证留给有把握的序列。'}${st.noise >= 0.3 ? '置信度的噪声很大时，它提供的信息有限，与固定 K 的差距也随之缩小。' : ''}</div>`;
     }
     $('[data-logb]').addEventListener('input', (e) => { st.logb = +e.target.value; update(); });
     $('[data-noise]').addEventListener('input', (e) => { st.noise = +e.target.value; update(); });
@@ -357,10 +357,10 @@
     const vals = Array.from({ length: N }, () => Math.fround(gauss(r) * Math.pow(10, Math.floor(r() * 6) - 2)));
     container.innerHTML = `
       <div class="lw-card">
-        <div class="lw-header"><h4 class="lw-title">同一行点积，换一个 batch 就变了</h4></div>
-        <p class="lw-subtitle">矩阵乘法中，输出的每个元素都是一个长度为 K 的点积。这里取 K = 64 个乘积（量级从 0.01 到几千不等），用 FP32 累加。GPU 的 kernel 会根据 batch 大小选择不同的切分：batch 小时把 K 切成多段并行累加（split-K），再把各段的部分和相加。</p>
-        <div class="lw-controls">${slider('这一步的 batch 大小', 'b', 1, 512, 1, st.b)}</div>
-        ${tabs('m', [['0', '分段数由 batch 决定'], ['1', '批不变：始终分 4 段']])}
+        <div class="lw-header"><h4 class="lw-title">同一行点积，换一批就变了</h4></div>
+        <p class="lw-subtitle">矩阵乘法中，输出的每个元素都是一个长度为 K 的点积。这里取 K = 64 个乘积（量级从 0.01 到几千不等），用 FP32 累加。GPU 的 kernel 会根据批大小选择不同的切分：批小时把 K 切成多段并行累加（split-K），再把各段的部分和相加。</p>
+        <div class="lw-controls">${slider('这一步的批大小', 'b', 1, 512, 1, st.b)}</div>
+        ${tabs('m', [['0', '分段数由批大小决定'], ['1', '批不变：始终分 4 段']])}
         <div data-res></div>
       </div>`;
     const $ = (s) => container.querySelector(s);
@@ -381,13 +381,13 @@
       $('[data-res]').innerHTML = `
         <div class="lw-stats">
           <div class="lw-stat"><div class="lw-stat-label">当前切分</div><div class="lw-stat-value">${ns} 段</div><div class="lw-stat-sub">每段 ${N / ns} 个乘积</div></div>
-          <div class="lw-stat ${cur === ref ? 'ok' : 'warn'}"><div class="lw-stat-label">结果</div><div class="lw-stat-value" style="font-size:1rem">${cur.toPrecision(9)}</div><div class="lw-stat-sub">${cur === ref ? '与 batch = 1 时完全相同' : `与 batch = 1 时相差 ${Math.abs(cur - ref).toExponential(1)}`}</div></div>
+          <div class="lw-stat ${cur === ref ? 'ok' : 'warn'}"><div class="lw-stat-label">结果</div><div class="lw-stat-value" style="font-size:1rem">${cur.toPrecision(9)}</div><div class="lw-stat-sub">${cur === ref ? '与批大小 = 1 时完全相同' : `与批大小 = 1 时相差 ${Math.abs(cur - ref).toExponential(1)}`}</div></div>
         </div>
         <div class="lw-table-wrap"><table class="lw-table">
           <thead><tr><th>batch</th><th>切成几段</th><th>这一行的结果</th></tr></thead>
           <tbody>${rows.map(([b, n, v]) => `<tr${v !== ref ? ' class="lw-row-hi"' : ''}><td>${b}</td><td>${n}</td><td><code>${v.toPrecision(9)}</code></td></tr>`).join('')}</tbody>
         </table></div>
-        <div class="lw-callout">${st.inv ? '无论 batch 多大都按同样的方式切分、按同样的顺序相加，同一行的结果就不再依赖于它和谁在一个 batch 里。代价是小 batch 时失去了多切几段带来的并行度，大 batch 时又多了一次合并。' : '每一种切分在数学上都等价，但浮点加法不满足结合律，相加的顺序不同，最后几位就不同。对用户来说，他的请求和谁被分到一个 batch 是随机的，于是温度为 0 的输出也会变。高亮的行与 batch = 1 时的结果不同。'}</div>`;
+        <div class="lw-callout">${st.inv ? '无论批多大都按同样的方式切分、按同样的顺序相加，同一行的结果就不再依赖于它和谁在一批里。代价是批小时失去了多切几段带来的并行度，批大时又多了一次合并。' : '每一种切分在数学上都等价，但浮点加法不满足结合律，相加的顺序不同，最后几位就不同。对用户来说，他的请求和谁被分到一批是随机的，于是温度为 0 的输出也会变。高亮的行与批大小 = 1 时的结果不同。'}</div>`;
     }
     $('[data-b]').addEventListener('input', (e) => { st.b = +e.target.value; update(); });
     container.querySelectorAll('[data-m]').forEach((x) => x.addEventListener('click', () => { st.inv = x.dataset.m === '1'; update(); }));
@@ -452,7 +452,7 @@
           <div class="lw-stat warn"><div class="lw-stat-label">同步：每步</div><div class="lw-stat-value">${stepS.toFixed(1)} ms</div><div class="lw-stat-sub">GPU 利用率 ${((g / stepS) * 100).toFixed(0)}%</div></div>
           <div class="lw-stat ok"><div class="lw-stat-label">异步：稳定后每步</div><div class="lw-stat-value">${stepA.toFixed(1)} ms</div><div class="lw-stat-sub">GPU 利用率 ${((g / stepA) * 100).toFixed(0)}%</div></div>
         </div>
-        <div class="lw-callout">${s + p > g ? 'CPU 每步的工作已经比 GPU 前向还长，异步调度也藏不住，每一步的耗时由 CPU 决定。这在小模型、大 batch、多卡 TP 时很常见，此时要减少 CPU 工作本身：把输入的准备搬到 GPU 上、用更快的数据结构、把 detokenize 放到另一个进程。' : '稳定之后，每一步的耗时等于 GPU 前向的时间，CPU 的工作全部藏在了 GPU 计算的背后。前提是第 N+1 步的调度不需要等第 N 步的采样结果：调度只决定哪些请求参与、分配哪些 KV 块，具体的 token 由 GPU 在上一步结束时直接写入下一步的输入。'}</div>`;
+        <div class="lw-callout">${s + p > g ? 'CPU 每步的工作已经比 GPU 前向还长，异步调度也藏不住，每一步的耗时由 CPU 决定。这在小模型、大批量、多卡 TP 时很常见，此时要减少 CPU 工作本身：把输入的准备搬到 GPU 上、用更快的数据结构、把 detokenize 放到另一个进程。' : '稳定之后，每一步的耗时等于 GPU 前向的时间，CPU 的工作全部藏在了 GPU 计算的背后。前提是第 N+1 步的调度不需要等第 N 步的采样结果：调度只决定哪些请求参与、分配哪些 KV 块，具体的 token 由 GPU 在上一步结束时直接写入下一步的输入。'}</div>`;
     }
     ['sched', 'gpu', 'post'].forEach((k) => $(`[data-${k}]`).addEventListener('input', (e) => { st[k] = +e.target.value; update(); }));
     update();

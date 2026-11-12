@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="基于《Hands-On LLM Serving and Optimization》的大模型推理服务自学教程：原理推导、交互组件、手写推理引擎与 2026 年生产实践" />
   <meta name="color-scheme" content="light dark" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='7' width='14' height='18' rx='1.5' fill='%232448c8'/%3E%3Crect x='18' y='7' width='3' height='18' rx='1' fill='%23b5720a'/%3E%3Crect x='22.5' y='7' width='3' height='18' rx='1' fill='%23b5720a'/%3E%3Crect x='27' y='7' width='3' height='18' rx='1' fill='%23b5720a'/%3E%3C/svg%3E" />
   <script>
     // 在首次绘制前确定配色，避免闪烁。优先用户选择，其次跟随系统
     (function () {
@@ -20,7 +21,7 @@
   <!-- 所有依赖都托管在仓库内（assets/vendor），不依赖外部 CDN 与网络字体 -->
   <link rel="stylesheet" href="assets/vendor/docsify-vue.css" />
   <link rel="stylesheet" href="assets/vendor/katex/katex.min.css" />
-  <link rel="stylesheet" href="assets/custom.css?v=20261103c" />
+  <link rel="stylesheet" href="assets/custom.css?v=20261112b" />
 </head>
 <body>
   <div class="reading-progress" aria-hidden="true"><div class="reading-progress-bar" id="reading-progress-bar"></div></div>
@@ -46,6 +47,19 @@
       'stage2/05-fp8-int4-kv-quant': 'stage2/05-kv-cache-quant',
       'stage2/06-distillation-pruning': 'stage2/08-distillation-pruning',
       'stage2/07-quant-kernels': 'stage2/06-quant-kernels',
+      // 2026-11：第 5 部分移到 stage5/，项目页改名
+      'final/01-optimization-playbook': 'stage5/01-optimization-playbook',
+      'final/02-tradeoffs': 'stage5/02-tradeoffs',
+      'final/03-semantic-caching': 'stage5/03-semantic-caching',
+      'final/04-multimodal-serving': 'stage5/04-multimodal-serving',
+      'final/05-edge-ai': 'stage5/05-edge-ai',
+      'final/06-rl-serving': 'stage5/06-rl-serving',
+      'final/07-agentic-serving': 'stage5/07-agentic-serving',
+      'final/boss-graduation': 'final/graduation',
+      'stage1/boss-miniserve': 'stage1/project-miniserve',
+      'stage2/boss-quant-arena': 'stage2/project-quant-arena',
+      'stage3/boss-kernel-forge': 'stage3/project-kernel-forge',
+      'stage4/boss-cluster-commander': 'stage4/project-cluster-commander',
     };
     // 旧链接跳转到新路径
     function redirectMovedRoute() {
@@ -59,12 +73,17 @@
       var p = {};
       try { p = JSON.parse(localStorage.getItem(PROGRESS_KEY) || '{}'); } catch (e) { return {}; }
       try {
-        if (!localStorage.getItem('llmopt-progress-migrated-2')) {
+        if (!localStorage.getItem('llmopt-progress-migrated-3')) {
           var out = {};
           Object.keys(p).forEach(function (k) { out[ROUTE_MOVES[k] || k] = p[k]; });
           p = out;
           localStorage.setItem(PROGRESS_KEY, JSON.stringify(p));
-          localStorage.setItem('llmopt-progress-migrated-2', '1');
+          // 自测题的答题记录也按路径保存，一并迁移
+          var quiz = JSON.parse(localStorage.getItem('llmopt-quiz-v1') || '{}');
+          var quizOut = {};
+          Object.keys(quiz).forEach(function (k) { quizOut[ROUTE_MOVES[k] || k] = quiz[k]; });
+          localStorage.setItem('llmopt-quiz-v1', JSON.stringify(quizOut));
+          localStorage.setItem('llmopt-progress-migrated-3', '1');
         }
       } catch (e) {}
       return p;
@@ -96,15 +115,15 @@
       search: {
         maxAge: 86400000,
         paths: 'auto',
-        placeholder: '搜索章节、概念或参数',
-        noData: '没有找到相关内容',
+        placeholder: '搜章节、概念或参数名',
+        noData: '没搜到相关内容，换个词试试',
         depth: 3,
       },
       copyCode: { buttonText: '复制', errorText: '复制失败', successText: '已复制' },
       pagination: { previousText: '上一节', nextText: '下一节', crossChapter: true, crossChapterText: true },
       count: {
         countable: true, position: 'top', margin: '0', float: 'right', fontsize: '0.8em',
-        color: 'var(--ink-3)', language: 'chinese', localization: { words: ' 字', minute: ' 分钟' }, isExpected: true,
+        color: 'var(--ink-3)', language: 'chinese', localization: { words: ' 字', minute: ' 分钟读完，不含动手' }, isExpected: true,
       },
       tabs: { persist: true, sync: true, theme: 'classic', tabComments: true, tabHeadings: true },
       'flexible-alerts': {
@@ -129,6 +148,16 @@
           hook.doneEach(function () {
             var isHome = vm.route.path === '/' || vm.route.path === '/README';
             document.body.classList.toggle('is-home', isHome);
+            // 首页默认收起侧边栏，把版面留给主图；左下角的按钮或按 / 可以展开。离开首页时恢复
+            if (window.innerWidth > 768) {
+              if (isHome && !document.body.classList.contains('close') && !window.__homeNavShown) {
+                document.body.classList.add('close');
+                window.__homeCollapsed = true;
+              } else if (!isHome && window.__homeCollapsed) {
+                document.body.classList.remove('close');
+                window.__homeCollapsed = false;
+              }
+            }
             var active = document.querySelector('.sidebar-nav li.active > a');
             if (active && active.scrollIntoView) {
               try { active.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) {}
@@ -139,8 +168,11 @@
         // Mermaid、交互组件与术语提示
         function (hook, vm) {
           hook.doneEach(function () {
-            if (window.mermaid) {
-              try { window.mermaid.run({ querySelector: '.markdown-section .mermaid' }); } catch (e) {}
+            // Mermaid 有 3 MB，只在页面里有图时才加载
+            if (document.querySelector('.markdown-section .mermaid') && window.LLMMermaid) {
+              window.LLMMermaid.ensure(function () {
+                try { window.mermaid.run({ querySelector: '.markdown-section .mermaid:not([data-processed])' }); } catch (e) {}
+              });
             }
             if (window.LLMWidgets) {
               window.LLMWidgets.mountAll();
@@ -192,7 +224,7 @@
             return html +
               '<div class="clear-box"><button type="button" class="clear-btn' + (done ? ' done' : '') +
               '" data-path="' + path + '" aria-pressed="' + done + '">' +
-              (done ? '已完成本节' : '标记本节已完成') + '</button></div>';
+              (done ? '这一节已读完' : '标记本节已完成') + '</button></div>';
           });
           hook.doneEach(function () {
             var btn = document.querySelector('.clear-btn');
@@ -204,11 +236,72 @@
                 var done = !!p[k];
                 btn.classList.toggle('done', done);
                 btn.setAttribute('aria-pressed', done);
-                btn.textContent = done ? '已完成本节' : '标记本节已完成';
+                btn.textContent = done ? '这一节已读完' : '标记本节已完成';
                 paintSidebar();
               };
             }
             paintSidebar();
+          });
+        },
+
+        // 学习记录的导出、导入与清空（路线页上的三个按钮）
+        function (hook) {
+          var KEYS = [PROGRESS_KEY, 'llmopt-quiz-v1'];
+          function say(box, text) { var m = box.querySelector('.progress-tools-msg'); if (m) m.textContent = text; }
+          document.addEventListener('click', function (e) {
+            var btn = e.target.closest ? e.target.closest('[data-progress-action]') : null;
+            if (!btn) return;
+            var box = btn.parentNode, act = btn.getAttribute('data-progress-action');
+            try {
+              if (act === 'export') {
+                var data = { exportedAt: new Date().toISOString() };
+                KEYS.forEach(function (k) { data[k] = JSON.parse(localStorage.getItem(k) || '{}'); });
+                var a = document.createElement('a');
+                a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+                a.download = 'llm-serving-progress.json';
+                a.click();
+                setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+                say(box, '已导出 ' + Object.keys(data[PROGRESS_KEY]).length + ' 节的完成记录。');
+              } else if (act === 'import') {
+                var input = document.createElement('input');
+                input.type = 'file';
+                input.accept = 'application/json,.json';
+                input.onchange = function () {
+                  var file = input.files && input.files[0];
+                  if (!file) return;
+                  var reader = new FileReader();
+                  reader.onload = function () {
+                    try {
+                      var data = JSON.parse(reader.result);
+                      if (!data || typeof data[PROGRESS_KEY] !== 'object') throw new Error('format');
+                      KEYS.forEach(function (k) {
+                        if (data[k] && typeof data[k] === 'object') {
+                          var cur = JSON.parse(localStorage.getItem(k) || '{}');
+                          Object.keys(data[k]).forEach(function (r) { cur[ROUTE_MOVES[r] || r] = data[k][r]; });
+                          localStorage.setItem(k, JSON.stringify(cur));
+                        }
+                      });
+                      if (window.LLMProgress) window.LLMProgress.paint();
+                      say(box, '导入好了，已经和这台设备上原有的记录合并。');
+                    } catch (err) { say(box, '这个文件不是从本站导出的学习记录，没有导入。'); }
+                  };
+                  reader.readAsText(file);
+                };
+                input.click();
+              } else if (act === 'reset') {
+                if (btn.getAttribute('data-armed') !== '1') {
+                  btn.setAttribute('data-armed', '1');
+                  btn.textContent = '再点一次确认清空';
+                  say(box, '清空之后找不回来，最好先导出一份。');
+                  return;
+                }
+                KEYS.forEach(function (k) { localStorage.removeItem(k); });
+                btn.removeAttribute('data-armed');
+                btn.textContent = '清空学习记录';
+                if (window.LLMProgress) window.LLMProgress.paint();
+                say(box, '已清空这台设备上的完成记录和答题记录。');
+              }
+            } catch (err) { say(box, '浏览器不让读写本地存储，这一步没有做成。'); }
           });
         },
 
@@ -239,7 +332,7 @@
 
         function (hook) {
           hook.afterEach(function (html) {
-            return html + '<footer class="site-footer">内容基于 <em>Hands-On LLM Serving and Optimization</em>（O\'Reilly）与公开的推理框架源码、论文整理。' +
+            return html + '<footer class="site-footer">内容根据 <em>Hands-On LLM Serving and Optimization</em>（O\'Reilly）以及公开的框架源码和论文整理而成。' +
               '<a href="https://github.com/zrpxx/hands-on-llm-serving-opt" target="_blank" rel="noopener">在 GitHub 上查看源文件</a></footer>';
           });
         },
@@ -292,16 +385,16 @@
     };
   </script>
 
-  <script src="assets/terms.js?v=20261103c"></script>
-  <script src="assets/widgets/core.js?v=20261103c"></script>
-  <script src="assets/widgets/home.js?v=20261103c"></script>
-  <script src="assets/widgets/basics.js?v=20261103c"></script>
-  <script src="assets/widgets/serving.js?v=20261103c"></script>
-  <script src="assets/widgets/compression.js?v=20261103c"></script>
-  <script src="assets/widgets/kernels.js?v=20261103c"></script>
-  <script src="assets/widgets/cluster.js?v=20261103c"></script>
-  <script src="assets/widgets/frontier.js?v=20261103c"></script>
-  <script src="assets/widgets/production.js?v=20261103c"></script>
+  <script src="assets/terms.js?v=20261112b"></script>
+  <script src="assets/widgets/core.js?v=20261112b"></script>
+  <script src="assets/widgets/home.js?v=20261112b"></script>
+  <script src="assets/widgets/basics.js?v=20261112b"></script>
+  <script src="assets/widgets/serving.js?v=20261112b"></script>
+  <script src="assets/widgets/compression.js?v=20261112b"></script>
+  <script src="assets/widgets/kernels.js?v=20261112b"></script>
+  <script src="assets/widgets/cluster.js?v=20261112b"></script>
+  <script src="assets/widgets/frontier.js?v=20261112b"></script>
+  <script src="assets/widgets/production.js?v=20261112b"></script>
 
   <script src="assets/vendor/docsify.min.js"></script>
   <script src="assets/vendor/search.min.js"></script>
@@ -313,10 +406,10 @@
   <script src="assets/vendor/docsify-plugin-flexible-alerts.min.js"></script>
   <script src="assets/vendor/katex/katex.min.js"></script>
   <script src="assets/vendor/docsify-katex.js"></script>
-  <script src="assets/vendor/mermaid.min.js"></script>
   <script>
     (function () {
       function initMermaid() {
+        if (!window.mermaid) return;
         var css = getComputedStyle(document.documentElement);
         var v = function (n) { return css.getPropertyValue(n).trim(); };
         var dark = document.documentElement.getAttribute('data-theme') === 'dark';
@@ -363,7 +456,25 @@
           },
         });
       }
-      initMermaid();
+      // 按需加载：第一次遇到带图的页面时才插入脚本，之后复用
+      var mermaidState = 0, mermaidQueue = [];
+      window.LLMMermaid = {
+        ensure: function (cb) {
+          if (mermaidState === 2) { cb(); return; }
+          mermaidQueue.push(cb);
+          if (mermaidState === 1) return;
+          mermaidState = 1;
+          var el = document.createElement('script');
+          el.src = 'assets/vendor/mermaid.min.js';
+          el.onload = function () {
+            mermaidState = 2;
+            initMermaid();
+            mermaidQueue.splice(0).forEach(function (f) { f(); });
+          };
+          el.onerror = function () { mermaidState = 0; mermaidQueue.length = 0; };
+          document.body.appendChild(el);
+        },
+      };
 
       // 无刷新切换配色：重设 CSS 变量后，重绘 Mermaid 图与交互组件（它们在绘制时读取颜色）
       // 用户没有手动选择时，跟随系统配色变化
@@ -390,7 +501,7 @@
             n.removeAttribute('data-processed');
             n.innerHTML = decodeURIComponent(n.getAttribute('data-src'));
           });
-          if (nodes.length) { try { mermaid.run({ nodes: nodes }); } catch (e) {} }
+          if (nodes.length && window.mermaid) { try { mermaid.run({ nodes: nodes }); } catch (e) {} }
           if (window.LLMWidgets && window.LLMWidgets.remountAll) window.LLMWidgets.remountAll();
         },
       };

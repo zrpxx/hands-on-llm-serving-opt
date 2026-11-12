@@ -202,7 +202,7 @@ python bench.py
 
 ## 5. 扩展练习
 
-- **FlashDecoding。** 给第 5 步的 kernel 加一个维度，把一个序列的 KV 切成若干段并行处理，再写一个合并的 kernel（[3.2 节](stage3/02-flashattention.md)第 5 节的公式）。在 batch 小、上下文长时比较加速效果。
+- **FlashDecoding。** 给第 5 步的 kernel 加一个维度，把一个序列的 KV 切成若干段并行处理，再写一个合并的 kernel（[3.2 节](stage3/02-flashattention.md)第 5 节的公式）。在批小、上下文长时比较加速效果。
 - **GQA 打包。** 让 decode kernel 的一个 program 同时处理同一组的所有查询头，把分数计算变成矩阵乘法，用上 `tl.dot`。
 - **自动调优。** 给 FlashAttention 加上 `@triton.autotune`，尝试不同的 BLOCK_M、BLOCK_N、`num_warps`、`num_stages`，看最优配置在不同序列长度下是否变化。
 - **融合量化。** 在 RMSNorm 的输出端直接做按 token 的 FP8 量化（[2.4 节](stage2/04-activation-quant.md)），输出 FP8 张量和每行的 scale。这是 vLLM 中真实存在的融合。
@@ -210,4 +210,4 @@ python bench.py
 
 ## 自测
 
-<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "chunked prefill 时，FlashAttention 的查询是长度为 N 的序列中最后 M 个位置。第 i 个查询能看到哪些 key？", "options": ["第 0 到第 i 个", "第 0 到第 N - M + i 个", "全部 N 个", "第 i 到第 N - 1 个"], "answer": 1, "explain": "第 i 个查询的绝对位置是 N - M + i，因果掩码按绝对位置比较。直接用 i 作为位置，是实现切块时最常见的错误。"}, {"q": "分页 decode kernel 中，物理块 phys、槽位 t、KV 头 kvh、维度 d 的元素在 [num_blocks, block_size, H_kv, D] 缓存中的偏移是：", "options": ["phys * D + t", "((phys * block_size + t) * H_kv + kvh) * D + d", "(t * H_kv + kvh) * D + d", "phys * block_size * D + d"], "answer": 1, "explain": "按行优先的布局逐维展开即可。phys 来自块表，逻辑上相邻的块在物理上可以相隔很远，这正是分页的意义。"}, {"q": "为什么第 6 步的测试要用一个很差的草稿分布来检验拒绝采样？", "options": ["为了让测试跑得更快", "草稿与目标分布差别越大，错误的实现（例如重新采样时直接用 p）造成的偏差越明显，越容易被发现", "因为好的草稿分布无法采样", "为了提高接受率"], "answer": 1, "explain": "如果草稿分布和目标分布几乎相同，几乎所有草稿都被接受，重新采样的分支很少执行，写错了也看不出来。"}]'></div>
+<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "chunked prefill 时，FlashAttention 的查询是长度为 N 的序列中最后 M 个位置。第 i 个查询能看到哪些 key？", "options": ["第 0 到第 i 个，与不切块时一样", "第 0 到第 N - M + i 个", "全部 N 个", "第 i 到第 N - 1 个，共 N - i 个"], "answer": 1, "explain": "第 i 个查询的绝对位置是 N - M + i，因果掩码按绝对位置比较。直接用 i 作为位置，是实现切块时最常见的错误。"}, {"q": "分页 decode kernel 中，物理块 phys、槽位 t、KV 头 kvh、维度 d 的元素在 [num_blocks, block_size, H_kv, D] 缓存中的偏移是：", "options": ["phys * D + t", "((phys * block_size + t) * H_kv + kvh) * D + d", "(t * H_kv + kvh) * D + d", "((phys * H_kv + kvh) * block_size + t) * D + d"], "answer": 1, "explain": "按行优先的布局逐维展开即可。phys 来自块表，逻辑上相邻的块在物理上可以相隔很远，这正是分页的意义。"}, {"q": "为什么第 6 步的测试要用一个很差的草稿分布来检验拒绝采样？", "options": ["差的草稿分布几乎每次都被拒绝，循环提前结束，测试跑得更快", "草稿与目标差别越大，错误的实现造成的偏差越明显", "因为好的草稿分布无法采样", "为了提高接受率，让更多草稿通过验证"], "answer": 1, "explain": "如果草稿分布和目标分布几乎相同，几乎所有草稿都被接受，重新采样的分支很少执行，写错了也看不出来。"}]'></div>

@@ -1,6 +1,6 @@
 # 项目 1 分步指南
 
-> 配合 [项目 1　MiniServe](stage1/boss-miniserve.md) 使用。项目页说明"做什么"，这一页说明"按什么顺序、怎么一步步做出来"。
+> 配合 [项目 1　MiniServe](stage1/project-miniserve.md) 使用。项目页说明"做什么"，这一页说明"按什么顺序、怎么一步步做出来"。
 
 ## 这份指南怎么用
 
@@ -878,7 +878,7 @@ curl -s localhost:8000/v1/chat/completions -H 'Content-Type: application/json' \
 
 ### 11.3 四组 GPU 性能实验
 
-按[项目 1 页面](stage1/boss-miniserve.md)第 5 节的要求，依次运行以下四组实验并记录数据：
+按[项目 1 页面](stage1/project-miniserve.md)第 5 节的要求，依次运行以下四组实验并记录数据：
 
 ```bash
 # 实验 1：与 HF 基线和 vLLM 对比（输入 512，输出 128，并发 32）
@@ -901,7 +901,7 @@ done
 python ../stage0/estimate_memory.py ~/models/Qwen3-0.6B/config.json --gpu-mem 24 --max-len 4096
 ```
 
-完成这四组实验后，回到[项目 1 页面](stage1/boss-miniserve.md)整理实验报告。
+完成这四组实验后，回到[项目 1 页面](stage1/project-miniserve.md)整理实验报告。
 
 ---
 

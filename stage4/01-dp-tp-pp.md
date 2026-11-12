@@ -116,9 +116,15 @@ vllm serve Qwen/Qwen3-8B --data-parallel-size 8
 - **GPU（2 张卡）**：用 Qwen3-8B 分别以 `--tensor-parallel-size 1`、`2` 和 `--data-parallel-size 2` 启动，在并发 1 和并发 64 下压测，比较 ITL 和吞吐。TP 对哪个指标帮助更大？DP 呢？
 - **GPU（2 张卡，没有 NVLink）**：重复上面的实验。可以用 `nvidia-smi topo -m` 查看两张卡之间的连接方式。
 
+## 小结
+
+- 数据并行（DP）是多个独立副本，只提高吞吐；张量并行（TP）把每层的权重切到多张卡上，每张卡读的权重变少，单请求的 decode 更快，代价是每层两次 all-reduce。
+- 流水线并行（PP）按层切段，只在段间传一次激活，适合跨机；它不降低单个请求的延迟。
+- 跨机部署的常见组合是机内 TP、机间 PP：TP 每层都要通信，只适合 NVLink。
+
 ## 自测
 
-<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "Megatron 式的张量并行中，FFN 的哪一步需要 all-reduce？", "options": ["gate_proj 和 up_proj 之后", "SwiGLU 激活之后", "down_proj 之后：每张卡得到的是部分和，要相加才是最终结果", "不需要通信"], "answer": 2, "explain": "gate、up 按输出维度切，SwiGLU 逐元素计算，都在本卡完成；down 按输入维度切，各卡的结果要加起来。注意力的 o_proj 同理，所以每层两次 all-reduce。"}, {"q": "一个 80 层的模型 TP = 8。对 decode 的单个请求，张量并行主要带来什么收益和代价？", "options": ["没有收益，只有通信开销", "每张卡只读 1/8 的权重，每一步更快；代价是每一步 160 次 all-reduce 的延迟", "计算量减少到 1/8，没有代价", "KV Cache 变成原来的 8 倍"], "answer": 1, "explain": "decode 受限于读权重的带宽，每卡的读取量减少，耗时近似降为 1/TP。all-reduce 的数据量不大，但次数多、每次都有固定延迟，需要 NVLink 这样的快速连接。"}, {"q": "模型要跨两台 8 卡的机器部署，机器之间只有普通的网络。常见的做法是：", "options": ["TP = 16", "机内 TP = 8，机间 PP = 2", "PP = 16", "DP = 16"], "answer": 1, "explain": "TP 每层都要通信，只适合机内的 NVLink；PP 只在段与段之间传一次激活，适合跨机。放不下的模型才需要这样切，放得下就用数据并行。"}, {"q": "流水线并行为什么不能降低单个请求的延迟？", "options": ["因为每张卡的计算更慢", "一个 token 仍然要依次经过所有层，只是分布在不同的卡上，还多了卡间传输", "因为 KV Cache 无法切分", "因为它需要更多的显存"], "answer": 1, "explain": "PP 让多张卡同时处理不同批次的请求，提高的是吞吐和可容纳的模型大小。要降低单个请求的延迟，需要 TP 把每一层的计算分摊开。"}]'></div>
+<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "Megatron 式的张量并行中，FFN 的哪一步需要 all-reduce？", "options": ["gate_proj 和 up_proj 之后：两路输出要先对齐再相乘", "SwiGLU 激活之后：逐元素相乘前要先同步", "down_proj 之后：各卡得到的是部分和，要相加", "不需要通信"], "answer": 2, "explain": "gate、up 按输出维度切，SwiGLU 逐元素计算，都在本卡完成；down 按输入维度切，各卡的结果要加起来。注意力的 o_proj 同理，所以每层两次 all-reduce。"}, {"q": "一个 80 层的模型 TP = 8。对 decode 的单个请求，张量并行主要带来什么收益和代价？", "options": ["没有收益，只有每层 all-reduce 的通信开销", "每张卡只读 1/8 的权重，每步更快；代价是每步 160 次 all-reduce", "计算量和读取量都减少到 1/8，TP 在机内没有通信代价，延迟降为原来的八分之一", "KV Cache 变成原来的 8 倍"], "answer": 1, "explain": "decode 受限于读权重的带宽，每卡的读取量减少，耗时近似降为 1/TP。all-reduce 的数据量不大，但次数多、每次都有固定延迟，需要 NVLink 这样的快速连接。"}, {"q": "模型要跨两台 8 卡的机器部署，机器之间只有普通的网络。常见的做法是：", "options": ["TP = 16，把两台机器当作一个 16 卡的节点", "机内 TP = 8，机间 PP = 2", "PP = 16", "DP = 16"], "answer": 1, "explain": "TP 每层都要通信，只适合机内的 NVLink；PP 只在段与段之间传一次激活，适合跨机。放不下的模型才需要这样切，放得下就用数据并行。"}, {"q": "流水线并行为什么不能降低单个请求的延迟？", "options": ["因为每张卡只分到一部分层，计算更慢", "一个 token 仍要依次经过所有层，还多了卡间传输", "因为 KV Cache 无法按层切分，必须集中放在第一张卡上", "因为它需要更多的显存"], "answer": 1, "explain": "PP 让多张卡同时处理不同批次的请求，提高的是吞吐和可容纳的模型大小。要降低单个请求的延迟，需要 TP 把每一层的计算分摊开。"}]'></div>
 
 ## 延伸阅读
 

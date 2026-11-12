@@ -215,6 +215,8 @@ def create_app(engine_cfg: EngineConfig, model_name: Optional[str] = None) -> Fa
                 "preemptions": sch.total_preemptions, **s}
 
     app.state.engine = engine
+
+    app.state.async_engine = aengine      # 测试用它检查后台线程是否还活着
     return app
 
 

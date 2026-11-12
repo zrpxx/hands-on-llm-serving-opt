@@ -210,9 +210,9 @@
                   </div>
                   ${has ? `
                     <div class="lw-quiz-explain ${right ? 'exp-ok' : 'exp-err'}">
-                      <strong>${right ? '回答正确。' : '回答有误。'}</strong>${q.explain}
+                      <strong>${right ? '答对了。' : '没答对。'}</strong>${q.explain}
                     </div>
-                    ${right ? '' : `<button type="button" class="lw-quiz-retry" data-retry="${qi}">重新作答</button>`}` : ''}
+                    ${right ? '' : `<button type="button" class="lw-quiz-retry" data-retry="${qi}">再答一次</button>`}` : ''}
                 </div>`;
             }).join('')}
           </div>

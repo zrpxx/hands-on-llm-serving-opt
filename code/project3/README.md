@@ -1,6 +1,6 @@
 # 项目 3　Kernel Forge
 
-说明文档见站点中的「项目 3 Kernel Forge」页面（`stage3/boss-kernel-forge.md`），每一步的提示都在那里。
+说明文档见站点中的「项目 3 Kernel Forge」页面（`stage3/project-kernel-forge.md`），每一步的提示都在那里。
 
 ```bash
 pip install -r requirements.txt

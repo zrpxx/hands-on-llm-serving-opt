@@ -124,7 +124,7 @@ with torch.no_grad():
 print(tok.decode(generated[0], skip_special_tokens=True))
 ```
 
-第 0 步是 prefill，处理整个 prompt，耗时稍长；之后每一步的耗时基本不变，不再随长度增长。在 A100 上运行 Qwen3-0.6B，decode 每步大约在 10 ms 量级。对一个 0.6B 的模型来说这其实很慢，大部分时间花在 Python 逐层调用和启动 GPU kernel 上，而不是计算本身。[项目 1](stage1/boss-miniserve.md) 会再次看到这一现象；消除这部分开销需要依靠算子融合、CUDA Graph（第 3 部分）和异步调度（[6.8 节](stage6/08-async-scheduling.md)）。
+第 0 步是 prefill，处理整个 prompt，耗时稍长；之后每一步的耗时基本不变，不再随长度增长。在 A100 上运行 Qwen3-0.6B，decode 每步大约在 10 ms 量级。对一个 0.6B 的模型来说这其实很慢，大部分时间花在 Python 逐层调用和启动 GPU kernel 上，而不是计算本身。[项目 1](stage1/project-miniserve.md) 会再次看到这一现象；消除这部分开销需要依靠算子融合、CUDA Graph（第 3 部分）和异步调度（[6.8 节](stage6/08-async-scheduling.md)）。
 
 ## 6. KV Cache 带来的新问题
 
@@ -153,9 +153,16 @@ outputs = llm.generate(prompts, params)   # 离线批量推理，32 条一起处
 
 记录三者的总耗时和每秒生成的 token 数。逐条生成最慢；`generate()` 批量处理快得多，但所有请求要等最长的那条结束；vLLM 通常还能再快数倍。第 1 部分会逐一解释这些差距来自哪里。
 
+## 小结
+
+- 只缓存 K 和 V：一个位置的 $q$ 只在算它自己的输出时用一次，$k$、$v$ 则要被之后的每个位置读取。
+- KV Cache 把生成的计算量从约 $2P(sn + n^2/2)$ 降到约 $2P(s + n)$，代价是显存：Qwen3-8B 每个 token 144 KiB。
+- prefill 受算力限制，决定 TTFT；decode 受显存带宽限制，决定 TPOT。后面的优化手段都可以按它作用于哪个阶段来归类。
+- KV Cache 带来四个新问题：占显存、产生碎片、相同前缀重复计算、prefill 与 decode 互相干扰。第 1 部分逐一处理。
+
 ## 自测
 
-<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "KV Cache 为什么只缓存 K 和 V，不缓存 Q？", "options": ["Q 占用的显存太大，缓存不划算", "Q 每一步都会被 RoPE 重新旋转，缓存后会失效", "一个位置的 q 只在计算它自己的输出时用一次，之后不再需要", "Q 可以由 K 和 V 推导出来，不需要单独保存"], "answer": 2, "explain": "第 &#36;t&#36; 步只需要当前位置的 &#36;q_t&#36;，以及全部位置的 &#36;k&#36; 和 &#36;v&#36;。之前位置的 &#36;q&#36; 在它们各自那一步就用完了。Q 的大小和 K 相当（GQA 下还更大），RoPE 对每个位置的旋转角度是固定的，也不会失效。"}, {"q": "一个合同审查服务：每次输入 15000 个 token 的合同，模型只输出“合规”或“有风险”。KV Cache 对单个请求的耗时影响大吗？", "options": ["很大，KV Cache 能把 prefill 加速一个数量级", "很小，几乎没有 decode 步，时间基本都花在 prefill 上", "很大，15000 个 token 的注意力必须借助 KV Cache 才能计算", "没有影响，但写缓存会让 prefill 慢一倍"], "answer": 1, "explain": "KV Cache 省掉的是 decode 每一步对之前位置的重复计算。只输出一两个 token 时几乎没有 decode。这类负载应该关注 prefill 的效率，以及用前缀缓存复用相同的系统提示词。写入缓存的开销很小。"}, {"q": "某请求 TTFT 为 400 ms，之后每个 token 间隔 25 ms，共输出 201 个 token。想把总耗时缩短 30%，应该优化哪个阶段？", "options": ["prefill，因为它决定了 TTFT", "两个阶段各占一半，需要同时优化", "网络传输，流式输出的开销最大", "decode，它占了总耗时的九成以上"], "answer": 3, "explain": "总耗时约 400 + 25 × 200 = 5400 ms，prefill 只占 7%。即使把 prefill 降到 0 也达不到目标。应该降低每个 token 的间隔，比如量化、投机解码。"}, {"q": "关于 prefill 和 decode 的瓶颈，下面哪种说法正确？", "options": ["两者都受算力限制，只是计算量不同", "prefill 受算力限制，decode 受显存带宽限制", "prefill 受显存带宽限制，decode 受算力限制", "两者都受显存带宽限制，因为都要读全部权重"], "answer": 1, "explain": "prefill 读一遍权重，可以用于几千个 token 的计算；decode 读同样多的权重只算一个 token，GPU 主要在等数据。0.7 节会用 Roofline 模型定量说明。"}]'></div>
+<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "KV Cache 为什么只缓存 K 和 V，不缓存 Q？", "options": ["Q 占用的显存太大，缓存不划算", "Q 每一步都会被 RoPE 按新的位置重新旋转，缓存下来的值会失效", "一个位置的 q 只在计算它自己的输出时用一次，之后不再需要", "Q 可以由同一位置的 K 和 V 推导出来，不需要再单独保存一份"], "answer": 2, "explain": "第 &#36;t&#36; 步只需要当前位置的 &#36;q_t&#36;，以及全部位置的 &#36;k&#36; 和 &#36;v&#36;。之前位置的 &#36;q&#36; 在它们各自那一步就用完了。Q 的大小和 K 相当（GQA 下还更大），RoPE 对每个位置的旋转角度是固定的，也不会失效。"}, {"q": "一个合同审查服务：每次输入 15000 个 token 的合同，模型只输出“合规”或“有风险”。KV Cache 对单个请求的耗时影响大吗？", "options": ["很大，KV Cache 能把 15000 个 token 的 prefill 加速一个数量级", "很小，几乎没有 decode 步，时间基本都花在 prefill 上", "很大，15000 个 token 的注意力必须借助 KV Cache 才能计算", "没有影响，但写缓存会让 prefill 慢一倍"], "answer": 1, "explain": "KV Cache 省掉的是 decode 每一步对之前位置的重复计算。只输出一两个 token 时几乎没有 decode。这类负载应该关注 prefill 的效率，以及用前缀缓存复用相同的系统提示词。写入缓存的开销很小。"}, {"q": "某请求 TTFT 为 400 ms，之后每个 token 间隔 25 ms，共输出 201 个 token。想把总耗时缩短 30%，应该优化哪个阶段？", "options": ["prefill，因为它决定了 TTFT", "两个阶段各占一半，需要同时优化才行", "网络传输，流式输出的开销最大", "decode，它占了总耗时的九成以上"], "answer": 3, "explain": "总耗时约 400 + 25 × 200 = 5400 ms，prefill 只占 7%。即使把 prefill 降到 0 也达不到目标。应该降低每个 token 的间隔，比如量化、投机解码。"}, {"q": "关于 prefill 和 decode 的瓶颈，下面哪种说法正确？", "options": ["两者都受算力限制，只是计算量不同", "prefill 受算力限制，decode 受显存带宽限制", "prefill 受显存带宽限制，decode 受算力限制", "两者都受显存带宽限制，因为都要读全部权重"], "answer": 1, "explain": "prefill 读一遍权重，可以用于几千个 token 的计算；decode 读同样多的权重只算一个 token，GPU 主要在等数据。0.7 节会用 Roofline 模型定量说明。"}]'></div>
 
 ## 延伸阅读
 

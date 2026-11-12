@@ -9,6 +9,56 @@
   const W = window.LLMWidgets;
   if (!W) return;
 
+  // ------------------------------------------------------------------ 请求时间线（首页主图）
+  // 数字取自 0.7 节的估算：A100 上的 Qwen3-8B，2048 个输入 token 的 prefill 约 180 ms，单请求 decode 每步约 8 ms。
+  W.register('request-trace', function (container) {
+    const PREFILL_MS = 180;
+    const STEP_MS = 8;
+    const STEPS = 24;
+    const total = PREFILL_MS + STEP_MS * STEPS;
+    const pPct = (PREFILL_MS / total) * 100;
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    container.innerHTML = `
+      <figure class="rt${reduce ? '' : ' is-playing'}" style="--rt-p:${pPct.toFixed(2)}%;--rt-steps:${STEPS}">
+        <figcaption class="rt-cap">
+          <span class="rt-cap-title">一个请求在 GPU 上的 ${total} 毫秒</span>
+          <span class="rt-cap-note">Qwen3-8B 跑在 A100 上，输入 2048 个 token，输出 ${STEPS} 个；时间按 <a href="#/stage0/07-roofline">0.7 节</a>的下限估算</span>
+          <button type="button" class="rt-replay" ${reduce ? 'hidden' : ''}>重放</button>
+        </figcaption>
+        <div class="rt-track" role="img" aria-label="时间线：前 ${PREFILL_MS} 毫秒是一整块 prefill，之后是 ${STEPS} 步 decode，每步约 ${STEP_MS} 毫秒产出一个 token">
+          <div class="rt-prefill"><span>prefill</span></div>
+          <div class="rt-decode">${Array.from({ length: STEPS }, (_, i) => `<i class="rt-tok" style="--i:${i}"></i>`).join('')}</div>
+        </div>
+        <div class="rt-marks" aria-hidden="true">
+          <span class="rt-mark rt-mark-ttft"><b>TTFT</b> ≈ ${PREFILL_MS} ms</span>
+          <span class="rt-mark rt-mark-itl"><b>ITL</b> ≈ ${STEP_MS} ms</span>
+        </div>
+        <div class="rt-notes">
+          <div class="rt-note rt-note-p">
+            <h3>Prefill 受算力限制</h3>
+            <p>整段输入一次送进模型：权重读一遍，两千多个 token 一起算。第一个字要等多久，由它说了算。</p>
+            <p class="rt-links">能帮上忙的：<a href="#/stage1/04-prefix-caching">前缀缓存</a>、<a href="#/stage3/02-flashattention">FlashAttention</a>、<a href="#/stage2/04-activation-quant">FP8 计算</a></p>
+          </div>
+          <div class="rt-note rt-note-d">
+            <h3>Decode 受显存带宽限制</h3>
+            <p>每一步只算 1 个 token，16 GB 的权重和全部 KV Cache 却要从头再读一遍。后面每个字隔多久出来，由它说了算。</p>
+            <p class="rt-links">能帮上忙的：<a href="#/stage1/02-continuous-batching">连续批处理</a>、<a href="#/stage2/01-quant-fundamentals">量化</a>、<a href="#/stage3/04-speculative-decoding">投机解码</a></p>
+          </div>
+        </div>
+      </figure>`;
+
+    const fig = container.querySelector('.rt');
+    const replay = container.querySelector('.rt-replay');
+    if (replay) {
+      replay.addEventListener('click', function () {
+        fig.classList.remove('is-playing');
+        void fig.offsetWidth;            // 触发重排，让动画从头开始
+        fig.classList.add('is-playing');
+      });
+    }
+  });
+
   // ------------------------------------------------------------------ KV 块池
   W.register('kv-pool', function (container) {
     const COLS = 16;
@@ -170,31 +220,31 @@
   // ------------------------------------------------------------------ 课程地图
   const PART_INFO = {
     0: {
-      desc: '模型怎样逐个生成 token，KV Cache 为什么必要；再从 GPU 规格出发，估算显存、判断瓶颈，定义衡量服务的指标。',
+      desc: '模型怎样一个一个地生成 token，为什么少不了 KV Cache；再从 GPU 规格出发，估显存、找瓶颈，定下衡量服务的指标。',
       written: true,
     },
     1: {
-      desc: '把模型变成在线服务：异步流式接口、连续批处理、分页 KV Cache、前缀缓存，以及主流框架的取舍。',
+      desc: '把模型变成一个在线服务：异步流式接口、连续批处理、分页 KV Cache、前缀缓存，最后比一比主流框架。',
       written: true,
     },
     2: {
-      desc: '量化的原理与 GPTQ、AWQ、SmoothQuant、FP8、KV Cache 量化，低比特算子，以及怎样选择、评估方案；蒸馏与剪枝。',
+      desc: '量化的原理，GPTQ、AWQ、SmoothQuant、FP8 和 KV Cache 量化，低比特算子，方案怎么选、怎么评估；另有蒸馏与剪枝。',
       written: true,
     },
     3: {
-      desc: '注意力变体与 MLA、FlashAttention 与在线 softmax、算子融合与 Triton、投机解码的原理与调参、性能剖析。',
+      desc: '注意力的几种变体和 MLA，FlashAttention 与在线 softmax，算子融合与 Triton，投机解码的原理和调参，性能剖析。',
       written: true,
     },
     4: {
-      desc: '数据、张量、流水线与专家并行，Prefill-Decode 分离，KV 分层存储，多模型与 Multi-LoRA，缓存感知路由，企业级架构。',
+      desc: '数据、张量、流水线、专家四种并行，Prefill-Decode 分离，KV 分层存储，多模型与 Multi-LoRA，缓存感知路由，企业级架构。',
       written: true,
     },
     5: {
-      desc: '端到端优化流程与取舍、语义缓存与语义路由、多模态、端侧、强化学习与 Agent 场景下的推理服务。',
+      desc: '端到端的优化流程与取舍，语义缓存与语义路由，以及多模态、端侧、强化学习、Agent 这几类场景下的推理服务。',
       written: true,
     },
     6: {
-      desc: '以 DeepInfer 为线索：NVFP4 与 MXFP4、Wide EP 与 EPLB、Attention-FFN 分离、MTP、长上下文、批不变推理、异步调度、算子 DSL。',
+      desc: '顺着 DeepInfer 往下看：NVFP4 与 MXFP4、Wide EP 与 EPLB、Attention-FFN 分离、MTP、长上下文、批不变推理、异步调度、算子 DSL。',
       written: true,
     },
   };
@@ -261,8 +311,8 @@
                 <span class="cm-summary-stat">已读 <strong>${totalDone}</strong> / ${totalPages} 节（${totalPct}%）</span>
                 ${
                   next
-                    ? `<span class="cm-summary-next">${anyDone ? '续读：' : '起点：'}<a href="#/${next.route}">${W.escapeHtml(next.title.replace(/　/g, ' '))}</a></span>`
-                    : `<span class="cm-summary-next">已读完全部章节</span>`
+                    ? `<span class="cm-summary-next">${anyDone ? '接着读：' : '从这里读起：'}<a href="#/${next.route}">${W.escapeHtml(next.title.replace(/　/g, ' '))}</a></span>`
+                    : `<span class="cm-summary-next">全部章节都读完了</span>`
                 }
               </div>
               <button type="button" class="cm-toggle-btn" data-cm-toggle>${expandAll ? '只展开当前部分' : '展开全部小节'}</button>
@@ -352,14 +402,14 @@
           const resume = document.querySelector('[data-resume]');
           if (resume && next) {
             resume.setAttribute('href', '#/' + next.route);
-            resume.textContent = anyDone ? '继续：' + next.title.replace(/　/g, ' ') : '从 0.1 开始';
+            resume.textContent = anyDone ? '接着读 ' + next.title.replace(/　/g, ' ') : '从 0.1 开始';
           }
         }
 
         renderMap();
       })
       .catch(() => {
-        container.innerHTML = '<div class="lw-error">目录读取失败。请通过本地服务器（docsify serve 或 python -m http.server）打开站点。</div>';
+        container.innerHTML = '<div class="lw-error">目录没有读出来。请用本地服务器（docsify serve 或 python -m http.server）打开站点，不要直接双击 index.html。</div>';
       });
   });
 })();

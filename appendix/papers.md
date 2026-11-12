@@ -9,7 +9,7 @@
 | Yu et al., [Orca](https://www.usenix.org/conference/osdi22/presentation/yu), OSDI 2022 | 迭代级调度，连续批处理的源头 | [1.2](stage1/02-continuous-batching.md) |
 | Agrawal et al., [Sarathi-Serve](https://arxiv.org/abs/2403.02310), OSDI 2024 | chunked prefill，平衡 TTFT 与 ITL | [1.2](stage1/02-continuous-batching.md) |
 | Kwon et al., [PagedAttention](https://arxiv.org/abs/2309.06180), SOSP 2023 | vLLM，把操作系统的分页用于 KV Cache | [1.3](stage1/03-paged-attention-vllm.md) |
-| Zheng et al., [SGLang](https://arxiv.org/abs/2312.07104), NeurIPS 2024 | RadixAttention 与结构化生成 | [1.4](stage1/04-prefix-caching.md)、[5.7](final/07-agentic-serving.md) |
+| Zheng et al., [SGLang](https://arxiv.org/abs/2312.07104), NeurIPS 2024 | RadixAttention 与结构化生成 | [1.4](stage1/04-prefix-caching.md)、[5.7](stage5/07-agentic-serving.md) |
 
 ## 第 2 部分　量化与模型压缩
 
@@ -47,12 +47,12 @@
 
 | 论文或资料 | 一句话 | 章节 |
 |---|---|---|
-| [vLLM Semantic Router](https://github.com/vllm-project/semantic-router) | 语义缓存与路由的开源实现 | [5.3](final/03-semantic-caching.md) |
-| Bai et al., [Qwen2.5-VL](https://arxiv.org/abs/2502.13923), 2025 | 视觉 token 的计算方式 | [5.4](final/04-multimodal-serving.md) |
-| Hu et al., [OpenRLHF](https://arxiv.org/abs/2405.11143), 2024 | RL 训练中推理引擎的角色 | [5.6](final/06-rl-serving.md) |
-| Fu et al., [AReaL](https://arxiv.org/abs/2505.24298), 2025 | 完全异步的 RL | [5.6](final/06-rl-serving.md) |
-| Manus, [Context Engineering for AI Agents](https://manus.im/blog/Context-Engineering-for-AI-Agents-Lessons-from-Building-Manus), 2025 | Agent 应用怎样保持前缀缓存命中 | [5.7](final/07-agentic-serving.md) |
-| Dong et al., [XGrammar](https://arxiv.org/abs/2411.15100), MLSys 2025 | 高效的约束解码 | [5.7](final/07-agentic-serving.md) |
+| [vLLM Semantic Router](https://github.com/vllm-project/semantic-router) | 语义缓存与路由的开源实现 | [5.3](stage5/03-semantic-caching.md) |
+| Bai et al., [Qwen2.5-VL](https://arxiv.org/abs/2502.13923), 2025 | 视觉 token 的计算方式 | [5.4](stage5/04-multimodal-serving.md) |
+| Hu et al., [OpenRLHF](https://arxiv.org/abs/2405.11143), 2024 | RL 训练中推理引擎的角色 | [5.6](stage5/06-rl-serving.md) |
+| Fu et al., [AReaL](https://arxiv.org/abs/2505.24298), 2025 | 完全异步的 RL | [5.6](stage5/06-rl-serving.md) |
+| Manus, [Context Engineering for AI Agents](https://manus.im/blog/Context-Engineering-for-AI-Agents-Lessons-from-Building-Manus), 2025 | Agent 应用怎样保持前缀缓存命中 | [5.7](stage5/07-agentic-serving.md) |
+| Dong et al., [XGrammar](https://arxiv.org/abs/2411.15100), MLSys 2025 | 高效的约束解码 | [5.7](stage5/07-agentic-serving.md) |
 
 ## 第 6 部分　2026 年生产实践
 

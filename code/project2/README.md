@@ -1,6 +1,6 @@
 # 项目 2　Quant Arena
 
-说明文档见站点中的「项目 2 Quant Arena」页面（`stage2/boss-quant-arena.md`），六个步骤的手算例子和提示都在那里。
+说明文档见站点中的「项目 2 Quant Arena」页面（`stage2/project-quant-arena.md`），六个步骤的手算例子和提示都在那里。
 
 ```bash
 pip install -r requirements.txt

@@ -33,7 +33,7 @@ flowchart LR
 
 参数和计算几乎都在中间的解码层里。词嵌入只是查表，计算量可以忽略。
 
-输出头只需要处理最后一行。预测第 5 个 token 只用得到第 4 个位置的隐藏状态，前 3 行算出来也没有用处。这一点在长输入时影响很大：对 4096 个 token 全部计算 logits，得到的 FP32 张量是 $4096 \times 151936 \times 4$ 字节，约 2.5 GB；只算最后一行，只有 600 KB。训练时需要所有位置的 logits 来计算损失，推理时不需要。[项目 1](stage1/boss-miniserve.md) 的 MiniServe 在 `engine.py` 里用 `sample_rows` 只取出需要采样的那些行。
+输出头只需要处理最后一行。预测第 5 个 token 只用得到第 4 个位置的隐藏状态，前 3 行算出来也没有用处。这一点在长输入时影响很大：对 4096 个 token 全部计算 logits，得到的 FP32 张量是 $4096 \times 151936 \times 4$ 字节，约 2.5 GB；只算最后一行，只有 600 KB。训练时需要所有位置的 logits 来计算损失，推理时不需要。[项目 1](stage1/project-miniserve.md) 的 MiniServe 在 `engine.py` 里用 `sample_rows` 只取出需要采样的那些行。
 
 ## 2. 一个解码层里的计算
 
@@ -177,9 +177,16 @@ for k, v in groups.items():
 
 如果想看每一步怎样用 PyTorch 写出来，可以读项目 1 的 [`model.py`](https://github.com/zrpxx/hands-on-llm-serving-opt/blob/main/code/project1/solution/miniserve/model.py)。它不依赖 Transformers 的模型代码，用不到 200 行实现了 RMSNorm、RoPE、注意力、前馈网络和整个模型，输出与 Hugging Face 的实现一致。
 
+## 小结
+
+- 解码层的参数大部分在前馈网络：Qwen3-8B 每层约 78%。RMSNorm 的参数可以忽略，RoPE 没有可学习参数。
+- 一个 token 经过全部线性层的计算量约为参数量的 2 倍，Qwen3-8B 约 15 GFLOPs。
+- 生成时只需要把最后一个位置的隐藏状态送进输出头。
+- 因果掩码保证已有位置不受新 token 影响，这是 KV Cache 成立的前提。
+
 ## 自测
 
-<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "prefill 一段 4096 个 token 的输入时，为什么只把最后一个位置的隐藏状态送进输出头？", "options": ["输出头的矩阵太大，一次只能处理一行输入", "下一个 token 只取决于最后一个位置，其余行算出来也用不上", "前面位置的隐藏状态在最后一层已被覆盖，无法再使用", "为了让 prefill 和 decode 的输出形状一致，方便批处理"], "answer": 1, "explain": "生成只需要最后一行的 logits。对 4096 行全部计算会得到约 2.5 GB 的 FP32 张量，几乎全部浪费。前面位置的隐藏状态其实还在，训练时就需要所有位置的 logits 来计算损失。"}, {"q": "Qwen3-8B 的每个解码层里，参数最多的是哪一部分？", "options": ["Q、K、V、O 四个注意力投影", "前馈网络的 gate、up、down 三个矩阵", "两个 RMSNorm 和 QK-Norm", "RoPE 的旋转角度表"], "answer": 1, "explain": "每层注意力约 4194 万参数，前馈网络约 1.51 亿，占 78%。RMSNorm 只有几千个参数，RoPE 的角度按公式计算，没有可学习参数。"}, {"q": "如果模型使用双向注意力（例如 BERT），还能用 KV Cache 加速逐个 token 的生成吗？", "options": ["能，KV Cache 与注意力的方向无关", "能，只要每一步都重新计算一次 softmax", "不能，新 token 会改变前面位置在之后各层的 K、V", "不能，因为双向注意力里没有 V 投影"], "answer": 2, "explain": "双向注意力里，前面的位置也会关注新加入的 token，它们的隐藏状态因此改变，下一层的 K、V 也跟着变。KV Cache 的前提是过去的位置不受未来影响，这由因果掩码保证。"}, {"q": "Qwen3-8B 生成一个 token 时，线性层大约需要多少次浮点运算？", "options": ["约 8 GFLOPs", "约 15 GFLOPs", "约 33 GFLOPs", "约 16 TFLOPs"], "answer": 1, "explain": "一个 token 经过一个权重矩阵，计算量是参数量的 2 倍（每个乘加算两次）。不计只查表的嵌入层，约 76 亿参数，乘以 2 约 15 GFLOPs。"}]'></div>
+<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "prefill 一段 4096 个 token 的输入时，为什么只把最后一个位置的隐藏状态送进输出头？", "options": ["输出头的矩阵太大，一次只能处理一行输入", "下一个 token 只取决于最后一个位置，其余行算出来也用不上", "前面位置的隐藏状态在最后一层已被后面的位置覆盖，无法再拿来使用", "为了让 prefill 和 decode 的输出形状一致，方便批处理"], "answer": 1, "explain": "生成只需要最后一行的 logits。对 4096 行全部计算会得到约 2.5 GB 的 FP32 张量，几乎全部浪费。前面位置的隐藏状态其实还在，训练时就需要所有位置的 logits 来计算损失。"}, {"q": "Qwen3-8B 的每个解码层里，参数最多的是哪一部分？", "options": ["Q、K、V、O 四个注意力投影矩阵，再加上 QK-Norm", "前馈网络的 gate、up、down 三个矩阵", "两个 RMSNorm 和 QK-Norm 的缩放权重", "RoPE 的旋转角度表"], "answer": 1, "explain": "每层注意力约 4194 万参数，前馈网络约 1.51 亿，占 78%。RMSNorm 只有几千个参数，RoPE 的角度按公式计算，没有可学习参数。"}, {"q": "如果模型使用双向注意力（例如 BERT），还能用 KV Cache 加速逐个 token 的生成吗？", "options": ["能，KV Cache 只缓存中间结果，与注意力的方向没有关系", "能，只要每一步都对缓存里的 K、V 重新计算一次 softmax", "不能，新 token 会改变前面位置在之后各层的 K、V", "不能，因为双向注意力里没有 V 投影"], "answer": 2, "explain": "双向注意力里，前面的位置也会关注新加入的 token，它们的隐藏状态因此改变，下一层的 K、V 也跟着变。KV Cache 的前提是过去的位置不受未来影响，这由因果掩码保证。"}, {"q": "Qwen3-8B 生成一个 token 时，线性层大约需要多少次浮点运算？", "options": ["约 8 GFLOPs", "约 15 GFLOPs", "约 33 GFLOPs", "约 16 TFLOPs"], "answer": 1, "explain": "一个 token 经过一个权重矩阵，计算量是参数量的 2 倍（每个乘加算两次）。不计只查表的嵌入层，约 76 亿参数，乘以 2 约 15 GFLOPs。"}]'></div>
 
 ## 延伸阅读
 

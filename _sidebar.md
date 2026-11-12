@@ -22,7 +22,7 @@
   * [1.3 PagedAttention 与 vLLM 调度器](stage1/03-paged-attention-vllm.md)
   * [1.4 前缀缓存](stage1/04-prefix-caching.md)
   * [1.5 推理框架对比](stage1/05-framework-comparison.md)
-  * [项目 1　MiniServe](stage1/boss-miniserve.md)
+  * [项目 1　MiniServe](stage1/project-miniserve.md)
   * [项目 1 分步指南](stage1/project1-walkthrough.md)
 
 * **第 2 部分　量化与模型压缩**
@@ -34,7 +34,7 @@
   * [2.6 低比特算子](stage2/06-quant-kernels.md)
   * [2.7 怎样选择和评估量化方案](stage2/07-choosing-quantization.md)
   * [2.8 蒸馏与剪枝](stage2/08-distillation-pruning.md)
-  * [项目 2　Quant Arena](stage2/boss-quant-arena.md)
+  * [项目 2　Quant Arena](stage2/project-quant-arena.md)
 
 * **第 3 部分　加速算法与算子**
   * [3.1 注意力变体：MQA、GQA、MLA、滑动窗口](stage3/01-attention-variants.md)
@@ -43,7 +43,7 @@
   * [3.4 投机解码原理](stage3/04-speculative-decoding.md)
   * [3.5 投机解码方法与调参](stage3/05-spec-decoding-advanced.md)
   * [3.6 性能剖析](stage3/06-profiling.md)
-  * [项目 3　Kernel Forge](stage3/boss-kernel-forge.md)
+  * [项目 3　Kernel Forge](stage3/project-kernel-forge.md)
 
 * **第 4 部分　分布式与大规模 Serving**
   * [4.1 数据并行、张量并行与流水线并行](stage4/01-dp-tp-pp.md)
@@ -54,16 +54,16 @@
   * [4.6 负载均衡与缓存感知路由](stage4/06-load-balancing-routing.md)
   * [4.7 Multi-LoRA Serving](stage4/07-multi-lora.md)
   * [4.8 企业级部署架构](stage4/08-enterprise-architecture.md)
-  * [项目 4　Cluster Commander](stage4/boss-cluster-commander.md)
+  * [项目 4　Cluster Commander](stage4/project-cluster-commander.md)
 
 * **第 5 部分　实践与前沿**
-  * [5.1 端到端优化流程](final/01-optimization-playbook.md)
-  * [5.2 优化权衡](final/02-tradeoffs.md)
-  * [5.3 语义缓存与语义路由](final/03-semantic-caching.md)
-  * [5.4 多模态 Serving](final/04-multimodal-serving.md)
-  * [5.5 端侧推理](final/05-edge-ai.md)
-  * [5.6 强化学习中的推理服务](final/06-rl-serving.md)
-  * [5.7 Agent 场景下的推理服务](final/07-agentic-serving.md)
+  * [5.1 端到端优化流程](stage5/01-optimization-playbook.md)
+  * [5.2 优化权衡](stage5/02-tradeoffs.md)
+  * [5.3 语义缓存与语义路由](stage5/03-semantic-caching.md)
+  * [5.4 多模态 Serving](stage5/04-multimodal-serving.md)
+  * [5.5 端侧推理](stage5/05-edge-ai.md)
+  * [5.6 强化学习中的推理服务](stage5/06-rl-serving.md)
+  * [5.7 Agent 场景下的推理服务](stage5/07-agentic-serving.md)
 
 * **第 6 部分　2026 年生产实践（书外）**
   * [6.1 DeepInfer 导读](stage6/01-deepinfer-overview.md)
@@ -71,11 +71,11 @@
   * [6.3 Wide EP 与 EPLB](stage6/03-wide-ep-eplb.md)
   * [6.4 Attention-FFN 分离](stage6/04-attention-ffn-disaggregation.md)
   * [6.5 MTP 与投机验证调度](stage6/05-mtp-speculative.md)
-  * [6.6 长上下文：稀疏注意力与 Context Parallelism](stage6/06-long-context.md)
+  * [6.6 长上下文：稀疏注意力与上下文并行](stage6/06-long-context.md)
   * [6.7 批不变推理与确定性采样](stage6/07-batch-invariance.md)
   * [6.8 异步调度](stage6/08-async-scheduling.md)
   * [6.9 算子 DSL：TileLang 与 CuTe DSL](stage6/09-kernel-dsl.md)
-  * [毕业项目](final/boss-graduation.md)
+  * [毕业项目](final/graduation.md)
 
 ---
 

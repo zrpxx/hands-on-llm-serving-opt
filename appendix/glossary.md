@@ -1,6 +1,6 @@
 # 术语表
 
-> 按主题分组。每个术语给出一句话的解释（有常见英文写法的放在解释开头），以及详细讨论它的章节。本教程正文中保留英文的术语（如 prefill、decode、batch），这里也按英文列出。
+> 按主题分组。每个术语给出一句话的解释（有常见英文写法的放在解释开头），以及详细讨论它的章节。本教程正文中保留英文的术语（如 prefill、decode、token），这里也按英文列出；batch 在正文中一律写作"批"，batch size 写作"批大小"。
 >
 > 正文中带虚线下划线的术语，悬停或点按可以看到一句话解释，以及讲解它的章节或维基百科等补充资料。每页只标注第一次出现的位置。
 
@@ -10,7 +10,7 @@
 |---|---|---|
 | 自回归生成 | autoregressive generation。每次生成一个 token，把它追加到输入中，再生成下一个 | [0.3](stage0/03-autoregressive-generation.md) |
 | prefill | 一次性处理整个输入、生成第一个 token 的阶段，受算力限制 | [0.4](stage0/04-kv-cache-prefill-decode.md) |
-| decode | 逐个生成后续 token 的阶段，batch 小时受显存带宽限制 | [0.4](stage0/04-kv-cache-prefill-decode.md) |
+| decode | 逐个生成后续 token 的阶段，批小时受显存带宽限制 | [0.4](stage0/04-kv-cache-prefill-decode.md) |
 | KV Cache | 缓存已处理 token 的 Key 和 Value，避免每一步重算整个序列 | [0.4](stage0/04-kv-cache-prefill-decode.md) |
 | 采样 | sampling。从模型输出的概率分布中选出下一个 token；温度、top-p、top-k 控制随机性 | [0.3](stage0/03-autoregressive-generation.md) |
 | 停止条件 | stop condition。生成结束符、达到最大长度或遇到停止词时结束生成 | [0.3](stage0/03-autoregressive-generation.md) |
@@ -26,7 +26,7 @@
 | goodput | 同时满足延迟目标的请求所贡献的吞吐，或这类请求所占的比例 | [0.8](stage0/08-metrics.md) |
 | SLO | Service Level Objective。服务的延迟目标，如 TTFT P99 ≤ 1 秒 | [0.8](stage0/08-metrics.md) |
 | P50 / P90 / P99 | 分位数：50%、90%、99% 的请求不超过这个值 | [0.8](stage0/08-metrics.md) |
-| Little 定律 | Little's law。系统中的平均请求数 = 到达速率 × 平均停留时间 | [5.1](final/01-optimization-playbook.md) |
+| Little 定律 | Little's law。系统中的平均请求数 = 到达速率 × 平均停留时间 | [5.1](stage5/01-optimization-playbook.md) |
 
 ## 硬件与性能模型
 
@@ -128,12 +128,12 @@
 
 | 术语 | 解释 | 章节 |
 |---|---|---|
-| 语义缓存 | semantic caching。按语义相似度复用以前的回答 | [5.3](final/03-semantic-caching.md) |
-| 语义路由 | semantic routing。根据请求的内容选择模型、工具或是否开启推理 | [5.3](final/03-semantic-caching.md) |
-| 视觉 token | 图片经视觉编码器转换后送入 LLM 的 token | [5.4](final/04-multimodal-serving.md) |
-| EPD 分离 | 多模态编码器、prefill、decode 三者分开部署 | [5.4](final/04-multimodal-serving.md) |
-| GGUF | llama.cpp 使用的模型格式 | [5.5](final/05-edge-ai.md) |
-| rollout | RL 训练中由当前策略生成样本的阶段 | [5.6](final/06-rl-serving.md) |
-| 同策略 / 离策略 | on-policy / off-policy。训练样本是否由当前的参数生成 | [5.6](final/06-rl-serving.md) |
-| 约束解码 | constrained decoding。采样时屏蔽不合法的 token，保证输出符合 JSON Schema 或语法 | [5.7](final/07-agentic-serving.md) |
-| 批不变性 | batch invariance。一个请求的计算结果不随它所在的 batch 而变化 | [6.7](stage6/07-batch-invariance.md) |
+| 语义缓存 | semantic caching。按语义相似度复用以前的回答 | [5.3](stage5/03-semantic-caching.md) |
+| 语义路由 | semantic routing。根据请求的内容选择模型、工具或是否开启推理 | [5.3](stage5/03-semantic-caching.md) |
+| 视觉 token | 图片经视觉编码器转换后送入 LLM 的 token | [5.4](stage5/04-multimodal-serving.md) |
+| EPD 分离 | 多模态编码器、prefill、decode 三者分开部署 | [5.4](stage5/04-multimodal-serving.md) |
+| GGUF | llama.cpp 使用的模型格式 | [5.5](stage5/05-edge-ai.md) |
+| rollout | RL 训练中由当前策略生成样本的阶段 | [5.6](stage5/06-rl-serving.md) |
+| 同策略 / 离策略 | on-policy / off-policy。训练样本是否由当前的参数生成 | [5.6](stage5/06-rl-serving.md) |
+| 约束解码 | constrained decoding。采样时屏蔽不合法的 token，保证输出符合 JSON Schema 或语法 | [5.7](stage5/07-agentic-serving.md) |
+| 批不变性 | batch invariance。一个请求的计算结果不随它所在的批而变化 | [6.7](stage6/07-batch-invariance.md) |

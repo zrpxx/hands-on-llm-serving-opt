@@ -1,6 +1,6 @@
 # 常用估算公式
 
-> 记号：层数 $L$，隐藏维度 $d$，KV 头数 $n_{kv}$，头维度 $d_h$，参数量 $P$，每个元素的字节数 $B$（BF16 为 2，FP8 为 1，INT4 约 0.5 加上缩放因子），序列长度 $s$，batch $b$。所有估算都只到数量级，用之前对照模型的 `config.json` 核实层数和头数。
+> 记号：层数 $L$，隐藏维度 $d$，KV 头数 $n_{kv}$，头维度 $d_h$，参数量 $P$，每个元素的字节数 $B$（BF16 为 2，FP8 为 1，INT4 约 0.5 加上缩放因子），序列长度 $s$，批大小 $b$。所有估算都只到数量级，用之前对照模型的 `config.json` 核实层数和头数。
 
 ## 显存
 
@@ -22,17 +22,17 @@ $u$ 是 vLLM 的 `gpu_memory_utilization`，默认 0.9；$M_{\text{其他}}$ 包
 
 ## 耗时
 
-**算术强度与平衡点**（[0.7 节](stage0/07-roofline.md)）
+**算术强度与拐点**（[0.7 节](stage0/07-roofline.md)）
 
 $$I = \frac{\text{浮点运算次数}}{\text{读写的字节数}}, \qquad I^* = \frac{\text{峰值算力}}{\text{峰值带宽}}$$
 
-$I < I^*$ 时受带宽限制，否则受算力限制。H100 的 BF16 平衡点约为 300 FLOP/字节。
+$I < I^*$ 时受带宽限制，否则受算力限制。H100 的 BF16 拐点约为 300 FLOP/字节。
 
 **decode 一步的下限**：受带宽限制时
 
 $$t_{\text{decode}} \gtrsim \frac{M_{\text{weights}} + b \cdot s \cdot m_{\text{KV}}}{\text{带宽}}$$
 
-batch 增大到 $2P \cdot b / \text{算力} > M_{\text{weights}} / \text{带宽}$ 时，线性层转为受算力限制。
+批增大到 $2P \cdot b / \text{算力} > M_{\text{weights}} / \text{带宽}$ 时，线性层转为受算力限制。
 
 **prefill 的下限**：受算力限制时
 
@@ -40,13 +40,13 @@ $$t_{\text{prefill}} \gtrsim \frac{2P \times s}{\text{峰值算力} \times \text
 
 长输入时还要加上注意力的计算，它与 $s^2$ 成正比。
 
-**端侧 batch 为 1 的 decode 速度上限**（[5.5 节](final/05-edge-ai.md)）
+**端侧批大小为 1 的 decode 速度上限**（[5.5 节](stage5/05-edge-ai.md)）
 
 $$\text{token/s} \lesssim \frac{\text{内存带宽}}{M_{\text{weights}}}$$
 
 ## 吞吐与并发
 
-**Little 定律**（[5.1 节](final/01-optimization-playbook.md)）
+**Little 定律**（[5.1 节](stage5/01-optimization-playbook.md)）
 
 $$\text{在途请求数} = \text{到达速率} \times \text{平均每个请求的耗时}$$
 
@@ -76,7 +76,7 @@ $$E[\text{token}] = \frac{1 - \alpha^{K+1}}{1 - \alpha}$$
 
 $$S = \frac{E[\text{token}]}{1 + cK}$$
 
-batch 大到受算力限制时，验证 $K+1$ 个 token 的耗时不再与验证 1 个相同，加速比会降到 1 以下（[6.5 节](stage6/05-mtp-speculative.md)）。
+批大到受算力限制时，验证 $K+1$ 个 token 的耗时不再与验证 1 个相同，加速比会降到 1 以下（[6.5 节](stage6/05-mtp-speculative.md)）。
 
 ## 分布式
 
@@ -84,7 +84,7 @@ batch 大到受算力限制时，验证 $K+1$ 个 token 的耗时不再与验证
 
 $$2 \times \frac{N-1}{N} \times b \times d \times B \text{ 字节}$$
 
-**MoE 每个专家分到的 token**（[4.2](stage4/02-expert-parallelism.md)、[6.3](stage6/03-wide-ep-eplb.md) 节）：全局 batch 为 $b$，每个 token 选 $k$ 个，共 $E$ 个专家时为 $bk/E$。BF16 权重下这也约等于 MoE 层的算术强度（FP8 权重下算术强度翻倍为 $2bk/E$）。
+**MoE 每个专家分到的 token**（[4.2](stage4/02-expert-parallelism.md)、[6.3](stage6/03-wide-ep-eplb.md) 节）：全局批大小为 $b$，每个 token 选 $k$ 个，共 $E$ 个专家时为 $bk/E$。BF16 权重下这也约等于 MoE 层的算术强度（FP8 权重下算术强度翻倍为 $2bk/E$）。
 
 **PD 分离的 KV 传输**（[4.3 节](stage4/03-pd-disaggregation.md)）
 
@@ -101,6 +101,6 @@ $$t_{\text{transfer}} \approx \frac{s \times m_{\text{KV}}}{\text{链路带宽}}
 | 权重 | 8.2B × 2 字节 ≈ 16 GB |
 | 每个 token 的 KV（36 层，8 个 KV 头，头维度 128） | 2 × 36 × 8 × 128 × 2 字节 = 144 KB |
 | 能放下的 KV | (80 × 0.9 − 16 − 2) GB ÷ 144 KB ≈ 37 万个 token |
-| batch 为 1 时 decode 的下限 | 16 GB ÷ 3.35 TB/s ≈ 5 ms，即每秒约 200 个 token |
-| 线性层转为受算力限制的 batch | 约 300～345 个 token 的 batch（按峰值算力；按实际效率约为 200） |
+| 批大小为 1 时 decode 的下限 | 16 GB ÷ 3.35 TB/s ≈ 5 ms，即每秒约 200 个 token |
+| 线性层转为受算力限制的批大小 | 约 300～345 个 token 的批（按峰值算力；按实际效率约为 200） |
 | 4K 输入的 prefill | 2 × 8.2B × 4096 ÷ (989 TFLOPS × 0.6) ≈ 113 ms |

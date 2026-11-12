@@ -1,6 +1,6 @@
 # 项目 4　Cluster Commander
 
-说明文档见站点中的「项目 4 Cluster Commander」页面（`stage4/boss-cluster-commander.md`）。
+说明文档见站点中的「项目 4 Cluster Commander」页面（`stage4/project-cluster-commander.md`）。
 
 一个推理集群的离散事件模拟器，只依赖 Python 标准库和 pytest。
 

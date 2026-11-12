@@ -67,8 +67,8 @@ python code/stage6/fp4_formats.py
 
 FP4 的收益来自三个方面，对应推理的不同瓶颈：
 
-- **算力**：FP4 矩阵乘法的峰值是 FP8 的两倍，对 prefill 和大 batch 的 decode 有效。
-- **显存和带宽**：权重是 FP8 的一半，对小 batch 的 decode 有效，也让更大的模型能放进更少的卡。
+- **算力**：FP4 矩阵乘法的峰值是 FP8 的两倍，对 prefill 和大批量的 decode 有效。
+- **显存和带宽**：权重是 FP8 的一半，对小批量的 decode 有效，也让更大的模型能放进更少的卡。
 - **通信**：MoE 的 dispatch 前把激活量化成 FP4 再发送，all-to-all 的数据量是 BF16 的四分之一左右（[6.3 节](stage6/03-wide-ep-eplb.md)）。
 
 vLLM 在 GB200 上部署 DeepSeek-R1 时的做法很有代表性：MoE 专家的矩阵乘法和注意力的输出投影用 NVFP4；对量化更敏感的 MLA 的 Q 投影仍然用 FP8；MoE dispatch 前把激活量化到 FP4；把 RoPE、量化和写入 Q 融合成一个 kernel，省掉中间的读写。**哪些层用 FP4、哪些保留更高的精度**，是需要逐层评估的（[2.7 节](stage2/07-choosing-quantization.md)）。
@@ -85,9 +85,16 @@ vLLM 在 GB200 上部署 DeepSeek-R1 时的做法很有代表性：MoE 专家的
 - **组件**：在什么条件下 MXFP4 优于 INT4 g128？什么时候差别不大？
 - **Blackwell GPU**：用 vLLM 分别加载一个模型的 FP8 和 NVFP4 版本（如 `nvidia/` 下发布的 FP4 权重），比较 prefill 吞吐、decode 的 TPOT 和 GSM8K 的准确率。
 
+## 小结
+
+- MXFP4 和 NVFP4 的元素都是 FP4 E2M1，区别在缩放：MXFP4 每 32 个元素一个 2 的幂缩放，NVFP4 每 16 个元素一个 E4M3 缩放，另有张量级缩放。
+- 块越小，一个离群值能拖累的元素越少。块大小是影响误差的主要因素。
+- FP4 Tensor Core 从 Blackwell 开始才有。在 Hopper 上 FP4 权重只能反量化后计算，省显存和带宽，不省算力。
+- MoE dispatch 前把激活量化为 FP4，通信量约为 BF16 的四分之一。
+
 ## 自测
 
-<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "MXFP4 与 NVFP4 的主要区别是：", "options": ["元素格式不同，前者是 INT4", "MXFP4 每 32 个元素一个只能是 2 的幂的 E8M0 缩放；NVFP4 每 16 个一个 E4M3 缩放，另有张量级的 FP32 缩放", "NVFP4 不需要缩放因子", "MXFP4 只用于权重，NVFP4 只用于激活"], "answer": 1, "explain": "两者的元素都是 E2M1。NVFP4 的块更小、缩放更精确，每元素 4.5 位；MXFP4 每元素 4.25 位。"}, {"q": "本节的模拟中，有离群通道的激活上，INT4 g128 与 INT4 g16 相差近 8 dB。这主要说明了什么？", "options": ["FP16 缩放因子不够精确", "块越小，一个离群值能拖累的元素越少，块大小是影响误差的主要因素", "INT4 不适合量化激活", "SQNR 不是好的指标"], "answer": 1, "explain": "一组里混进一个离群值，整组的缩放就被撑大，其余元素只能落在 0 附近的少数格点上。"}, {"q": "在 Hopper（H100）上加载 NVFP4 的权重，能得到什么？", "options": ["FP4 Tensor Core 带来两倍于 FP8 的算力", "只能反量化后计算，相当于 weight-only 量化：省显存和带宽，不省算力", "无法加载", "自动转换为 MXFP4 计算"], "answer": 1, "explain": "FP4 Tensor Core 从 Blackwell 开始才有。"}, {"q": "MoE dispatch 前把激活量化为 FP4 再发送，主要节省的是：", "options": ["专家的计算量", "all-to-all 的通信量", "KV Cache 的显存", "调度的 CPU 开销"], "answer": 1, "explain": "通信量约为 BF16 的四分之一。到达后的计算本来就以 FP4 进行，量化不会浪费。"}]'></div>
+<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "MXFP4 与 NVFP4 的主要区别是：", "options": ["元素格式不同：前者是 INT4，后者是 E2M1", "MXFP4 每 32 个元素一个 2 的幂缩放；NVFP4 每 16 个一个 E4M3 缩放", "NVFP4 不需要缩放因子", "MXFP4 只能用于权重，NVFP4 只能用于激活和 KV Cache，两者配合使用"], "answer": 1, "explain": "两者的元素都是 E2M1。NVFP4 的块更小、缩放更精确，每元素 4.5 位；MXFP4 每元素 4.25 位。"}, {"q": "本节的模拟中，有离群通道的激活上，INT4 g128 与 INT4 g16 相差近 8 dB。这主要说明了什么？", "options": ["FP16 的缩放因子精度不够，块越大，缩放因子自身的舍入误差累积得越多", "块越小，一个离群值能拖累的元素越少，块大小是影响误差的主要因素", "INT4 这种均匀格式本身不适合量化激活", "SQNR 不是好的指标"], "answer": 1, "explain": "一组里混进一个离群值，整组的缩放就被撑大，其余元素只能落在 0 附近的少数格点上。"}, {"q": "在 Hopper（H100）上加载 NVFP4 的权重，能得到什么？", "options": ["FP4 Tensor Core 带来两倍于 FP8 的算力，prefill 明显变快", "只能反量化后计算，相当于 weight-only 量化：省显存和带宽", "无法加载", "驱动会自动把它转换为 MXFP4 再计算"], "answer": 1, "explain": "FP4 Tensor Core 从 Blackwell 开始才有。"}, {"q": "MoE dispatch 前把激活量化为 FP4 再发送，主要节省的是：", "options": ["专家的计算量", "all-to-all 的通信量", "每个 token 的 KV Cache 显存", "调度器在 CPU 上的开销"], "answer": 1, "explain": "通信量约为 BF16 的四分之一。到达后的计算本来就以 FP4 进行，量化不会浪费。"}]'></div>
 
 ## 延伸阅读
 

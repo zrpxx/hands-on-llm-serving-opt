@@ -132,12 +132,18 @@ python code/project1/bench.py --base-url http://localhost:8000 --model Qwen/Qwen
 
 学完这一部分，可以开始做项目 1：自己实现一个包含本部分主要技术的推理引擎。
 
+## 小结
+
+- 没有独立显卡或并发很低时，用 llama.cpp 或 Ollama 配合 GGUF 量化；GPU 上的高并发服务用 vLLM 或 SGLang。
+- 公开评测的排名依赖负载、模型结构和硬件。选型时用自己的流量，在对齐的条件下比较满足 SLO 的 goodput。
+- 业务代码只调用 OpenAI 兼容的 HTTP 接口，换框架时调用方不需要改动。
+
 ## 自测
 
-<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "要在一台没有独立显卡的服务器或者 MacBook 上，给十几个人部署一个 8B 模型，最合适的选择是：", "options": ["vLLM 的 CPU 后端，开启张量并行", "SGLang，开启 RadixAttention", "llama.cpp 或 Ollama，配合 GGUF 的 4～8 位量化", "TensorRT-LLM，把模型编译成 CPU 引擎"], "answer": 2, "explain": "llama.cpp 对 CPU 和 Apple Silicon 做了大量优化，8B 模型量化后只要 5～9 GB 内存，低并发下体验最好。vLLM 和 SGLang 的优势在 GPU 上的高并发调度；TensorRT-LLM 只支持 NVIDIA GPU。"}, {"q": "一篇评测说框架 A 在 ShareGPT 上比框架 B 快 15%。为什么不应该据此直接迁移线上服务？", "options": ["ShareGPT 数据集已经过时", "框架之间的差距通常小于测量误差", "迁移框架需要重新训练模型", "性能很依赖负载、模型结构和硬件，应该用自己的流量复现"], "answer": 3, "explain": "同样两个框架，换一种负载排名可能就反过来。应该用自己的长度分布和前缀重复度，在对齐的条件下比较满足 SLO 的 goodput。"}, {"q": "怎样避免业务代码被某一个推理框架绑定？", "options": ["业务代码只调用 OpenAI 兼容的 HTTP 接口", "在业务代码里同时引入几个框架的 Python SDK，按配置切换", "把模型导出成 ONNX，所有框架都从 ONNX 加载", "固定使用某个框架的某个版本，不再升级"], "answer": 0, "explain": "主流框架都提供 OpenAI 兼容的接口，换框架时只需更换后端和网关配置。直接调用框架的 Python API 会把引擎的细节带进业务代码。这些 LLM 框架并不以 ONNX 作为主要的模型格式。"}]'></div>
+<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "要在一台没有独立显卡的服务器或者 MacBook 上，给十几个人部署一个 8B 模型，最合适的选择是：", "options": ["vLLM 的 CPU 后端，开启张量并行", "SGLang，开启 RadixAttention", "llama.cpp 或 Ollama，配合 GGUF 的 4～8 位量化", "TensorRT-LLM，把模型编译成针对这台机器 CPU 指令集优化的专用引擎"], "answer": 2, "explain": "llama.cpp 对 CPU 和 Apple Silicon 做了大量优化，8B 模型量化后只要 5～9 GB 内存，低并发下体验最好。vLLM 和 SGLang 的优势在 GPU 上的高并发调度；TensorRT-LLM 只支持 NVIDIA GPU。"}, {"q": "一篇评测说框架 A 在 ShareGPT 上比框架 B 快 15%。为什么不应该据此直接迁移线上服务？", "options": ["ShareGPT 数据集已经过时", "框架之间的性能差距通常小于测量误差，15% 没有统计意义", "迁移框架需要重新训练模型", "性能很依赖负载、模型结构和硬件，应该用自己的流量复现"], "answer": 3, "explain": "同样两个框架，换一种负载排名可能就反过来。应该用自己的长度分布和前缀重复度，在对齐的条件下比较满足 SLO 的 goodput。"}, {"q": "怎样避免业务代码被某一个推理框架绑定？", "options": ["业务代码只调用 OpenAI 兼容的 HTTP 接口", "在业务代码里同时引入几个框架的 Python SDK，按配置切换", "把模型导出成 ONNX，所有框架都统一从 ONNX 加载", "固定使用某个框架的某个版本，不再升级"], "answer": 0, "explain": "主流框架都提供 OpenAI 兼容的接口，换框架时只需更换后端和网关配置。直接调用框架的 Python API 会把引擎的细节带进业务代码。这些 LLM 框架并不以 ONNX 作为主要的模型格式。"}]'></div>
 
 ## 延伸阅读
 
 - 原书第 8 章 *LLM Serving Frameworks*。
 - [vLLM 文档](https://docs.vllm.ai/)、[SGLang 文档](https://docs.sglang.ai/)、[TensorRT-LLM 文档](https://nvidia.github.io/TensorRT-LLM/)、[llama.cpp](https://github.com/ggml-org/llama.cpp)。
-- 下一步：[项目 1　MiniServe](stage1/boss-miniserve.md)。
+- 下一步：[项目 1　MiniServe](stage1/project-miniserve.md)。

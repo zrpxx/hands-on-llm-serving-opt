@@ -1,6 +1,6 @@
 # 项目 1：MiniServe
 
-说明文档见站点中的「项目 1 MiniServe」页面（`stage1/boss-miniserve.md`），动手时按「项目 1 分步指南」（`stage1/project1-walkthrough.md`）逐步完成。
+说明文档见站点中的「项目 1 MiniServe」页面（`stage1/project-miniserve.md`），动手时按「项目 1 分步指南」（`stage1/project1-walkthrough.md`）逐步完成。
 
 ## 目录
 

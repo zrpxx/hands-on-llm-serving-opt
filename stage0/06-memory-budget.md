@@ -172,9 +172,16 @@ vLLM 的数字和估算会有出入，主要有两个原因：
 
 再加上 `--kv-cache-dtype fp8` 运行一次，看 `GPU KV cache size` 是否接近翻倍。
 
+## 小结
+
+- 每个 token 的 KV Cache 是 $2 \times L \times n_{kv} \times d_h \times B$ 字节，用的是 KV 头数，不是 Q 头数。
+- 能缓存的 token 数约为（显存 × 0.9 − 权重 − 其他开销）÷ 每个 token 的 KV。
+- 24 GB 的卡放 BF16 的 Qwen3-8B，留给 KV 的只有 3 GB 左右，用满 8192 个 token 的请求只能放 2 个。
+- 把 KV Cache 换成 FP8，能缓存的 token 数翻倍，decode 速度不会翻倍，因为权重的读取量没有变。
+
 ## 自测
 
-<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "Llama-3-8B 有 32 层、32 个 Q 头、8 个 KV 头，&#36;d_h = 128&#36;，用 BF16 存储。每个 token 的 KV Cache 是多少？", "options": ["64 KiB", "128 KiB", "256 KiB", "512 KiB"], "answer": 1, "explain": "&#36;2 \\times 32 \\times 8 \\times 128 \\times 2 = 131072&#36; 字节，即 128 KiB。开头的 2 是 K 和 V 各一份。误用 32 个 Q 头会得到 512 KiB；漏掉 K、V 的系数会得到 64 KiB。"}, {"q": "24 GB 的卡部署 BF16 的 Qwen3-8B（权重 16.4 GB，每 token KV 144 KiB），其他开销按 2 GB 计，<code>gpu_memory_utilization = 0.9</code>。每个请求都用满 8192 个 token 时，最多同时容纳几个请求？", "options": ["约 2 个", "约 4 个", "约 6 个", "权重都放不下"], "answer": 0, "explain": "KV 预算为 &#36;24 \\times 0.9 - 16.4 - 2 = 3.2&#36; GB，可缓存约 2.2 万个 token，除以 8192 约 2.6，只能放下 2 个。漏掉 0.9 的系数或者其他开销中的一项，会算出约 4 个；两项都漏掉会算出约 6 个。"}, {"q": "vLLM 启动日志里的 KV Cache 容量，为什么常常比“显存减去权重”少好几 GB？", "options": ["vLLM 会为每个请求按最大长度预先分配连续的空间", "权重加载后会在显存里额外保留一份 FP32 副本", "KV Cache 必须按 2 的幂次分配，零头无法使用", "默认只用 90% 的显存，还要扣除试运行测出的激活峰值等开销"], "answer": 3, "explain": "vLLM 在利用率上限之内，先扣掉权重，再用一次最大规模的试运行测出激活峰值并扣除，剩下的才切成 KV 块。分页管理恰恰是为了避免按最大长度预分配。"}, {"q": "把 KV Cache 从 BF16 改成 FP8，权重精度不变，下面哪项会大约翻倍？", "options": ["能缓存的 token 总数", "每个 token 的生成速度", "模型能支持的最大上下文长度", "权重占用的显存"], "answer": 0, "explain": "每个 token 的 KV 从 2 字节一个数变成 1 字节，同样的预算能放下两倍的 token。最大上下文长度是模型本身的属性；decode 速度会因读取的 KV 变少而有所提升，但不会翻倍，因为权重的读取量没变。"}]'></div>
+<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "Llama-3-8B 有 32 层、32 个 Q 头、8 个 KV 头，&#36;d_h = 128&#36;，用 BF16 存储。每个 token 的 KV Cache 是多少？", "options": ["64 KiB", "128 KiB", "256 KiB", "512 KiB"], "answer": 1, "explain": "&#36;2 \\times 32 \\times 8 \\times 128 \\times 2 = 131072&#36; 字节，即 128 KiB。开头的 2 是 K 和 V 各一份。误用 32 个 Q 头会得到 512 KiB；漏掉 K、V 的系数会得到 64 KiB。"}, {"q": "24 GB 的卡部署 BF16 的 Qwen3-8B（权重 16.4 GB，每 token KV 144 KiB），其他开销按 2 GB 计，<code>gpu_memory_utilization = 0.9</code>。每个请求都用满 8192 个 token 时，最多同时容纳几个请求？", "options": ["约 2 个", "约 4 个", "约 6 个", "权重都放不下"], "answer": 0, "explain": "KV 预算为 &#36;24 \\times 0.9 - 16.4 - 2 = 3.2&#36; GB，可缓存约 2.2 万个 token，除以 8192 约 2.6，只能放下 2 个。漏掉 0.9 的系数或者其他开销中的一项，会算出约 4 个；两项都漏掉会算出约 6 个。"}, {"q": "vLLM 启动日志里的 KV Cache 容量，为什么常常比“显存减去权重”少好几 GB？", "options": ["vLLM 会为每个请求按最大长度预先分配一段连续的空间，先占住再说", "权重加载后会在显存里额外保留一份 FP32 副本", "KV Cache 必须按 2 的幂次分配，除不尽的零头显存无法使用", "默认只用 90% 的显存，还要扣除试运行测出的激活峰值等开销"], "answer": 3, "explain": "vLLM 在利用率上限之内，先扣掉权重，再用一次最大规模的试运行测出激活峰值并扣除，剩下的才切成 KV 块。分页管理恰恰是为了避免按最大长度预分配。"}, {"q": "把 KV Cache 从 BF16 改成 FP8，权重精度不变，下面哪项会大约翻倍？", "options": ["能缓存的 token 总数", "每个 token 的生成速度", "模型所能支持的最大上下文长度", "权重占用的显存"], "answer": 0, "explain": "每个 token 的 KV 从 2 字节一个数变成 1 字节，同样的预算能放下两倍的 token。最大上下文长度是模型本身的属性；decode 速度会因读取的 KV 变少而有所提升，但不会翻倍，因为权重的读取量没变。"}]'></div>
 
 ## 延伸阅读
 

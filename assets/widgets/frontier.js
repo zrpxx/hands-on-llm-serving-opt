@@ -51,7 +51,7 @@
           <div class="lw-stat info"><div class="lw-stat-label">配置 B：每个请求耗时</div><div class="lw-stat-value">${b.toFixed(1)} s</div><div class="lw-stat-sub">总吞吐约 ${Math.round(tp(b))} token/s</div></div>
           <div class="lw-stat"><div class="lw-stat-label">吞吐之比</div><div class="lw-stat-value">${(tp(b) / tp(a)).toFixed(2)} 倍</div><div class="lw-stat-sub">恰好等于延迟之比的倒数</div></div>
         </div>
-        <div class="lw-callout">并发被固定时，吞吐的差别完全来自单个请求的延迟，而延迟主要由 ITL 决定。这时 KV Cache 能放多少 token 并不起作用：${st.conc} 个请求、每个约 ${st.inLen + st.outLen} token，只需要约 ${((st.conc * (st.inLen + st.outLen)) / 1000).toFixed(0)}K token 的 KV。要测出"更大的 KV Cache 带来更大的 batch"的效果，必须放开并发上限，或者提高并发直到 KV Cache 成为瓶颈。</div>`;
+        <div class="lw-callout">并发被固定时，吞吐的差别完全来自单个请求的延迟，而延迟主要由 ITL 决定。这时 KV Cache 能放多少 token 并不起作用：${st.conc} 个请求、每个约 ${st.inLen + st.outLen} token，只需要约 ${((st.conc * (st.inLen + st.outLen)) / 1000).toFixed(0)}K token 的 KV。要测出"更大的 KV Cache 带来更大的批"的效果，必须放开并发上限，或者提高并发直到 KV Cache 成为瓶颈。</div>`;
     }
     ['conc', 'inLen', 'outLen', 'itlA', 'itlB'].forEach((k) => $(`[data-${k}]`).addEventListener('input', (e) => { st[k] = +e.target.value; update(); }));
     update();
@@ -104,7 +104,7 @@
         <div class="lw-callout">${!fits1 ? '单卡放不下，只能纵向扩展。'
           : thrR > thrT && tT < tR ? `副本的吞吐更高（${(thrR / thrT).toFixed(1)} 倍），TP 的延迟更低（ITL 为副本的 ${((tT / tR) * 100).toFixed(0)}%）。这就是原书第 9 章的结论：横向扩展换吞吐，纵向扩展换延迟。`
           : thrR > thrT ? '副本在吞吐和延迟上都更好：没有 NVLink 时，TP 的通信开销太大，原书在 L40S 上观察到的正是这种情况。'
-          : '总并发相同时，每个副本只分到四分之一的请求，各自都受限于读权重，4 份权重各读一遍；TP 实例只读一份、做一份 batch 更大的计算，吞吐和延迟反而都更好。只有通信代价高（试试"只有 PCIe"）时，副本才占优。'}</div>`;
+          : '总并发相同时，每个副本只分到四分之一的请求，各自都受限于读权重，4 份权重各读一遍；TP 实例只读一份、做一份批更大的计算，吞吐和延迟反而都更好。只有通信代价高（试试"只有 PCIe"）时，副本才占优。'}</div>`;
     }
     ['model', 'gpu'].forEach((k) => $(`[data-${k}]`).addEventListener('change', (e) => { st[k] = e.target.value; update(); }));
     $('[data-n]').addEventListener('change', (e) => { st.n = +e.target.value; update(); });
@@ -241,7 +241,7 @@
           <thead><tr><th>参数量</th><th>权重</th><th>放得下吗</th><th>decode 速度上限</th></tr></thead>
           <tbody>${rows.map((x) => `<tr${x.fits ? '' : ' style="opacity:0.45"'}><td>${x.b}B</td><td>${x.gb.toFixed(1)} GB</td><td>${x.fits ? '是' : '否'}</td><td>${x.fits ? `约 ${x.tps.toFixed(0)} token/s` : '-'}</td></tr>`).join('')}</tbody>
         </table></div>
-        <div class="lw-callout">端侧几乎总是 batch 为 1 的 decode，完全受限于内存带宽，所以 4 位量化同时决定了"放不放得下"和"有多快"。每秒 10 个 token 左右是交互可以接受的下限。prefill 则受限于算力，端侧芯片的算力有限，长输入的 TTFT 会比较明显。</div>`;
+        <div class="lw-callout">端侧几乎总是批大小为 1 的 decode，完全受限于内存带宽，所以 4 位量化同时决定了"放不放得下"和"有多快"。每秒 10 个 token 左右是交互可以接受的下限。prefill 则受限于算力，端侧芯片的算力有限，长输入的 TTFT 会比较明显。</div>`;
     }
     $('[data-dev]').addEventListener('change', (e) => { st.dev = e.target.value; update(); });
     $('[data-bits]').addEventListener('change', (e) => { st.bits = +e.target.value; update(); });
@@ -292,7 +292,7 @@
           <div class="lw-stat"><div class="lw-stat-label">长度中位数 / 最长</div><div class="lw-stat-value">${sorted[Math.floor(st.n / 2)]} / ${sorted[st.n - 1]}</div></div>
           <div class="lw-stat ${busy < 0.5 ? 'warn' : 'ok'}"><div class="lw-stat-label">采样阶段的有效利用率</div><div class="lw-stat-value">${(busy * 100).toFixed(0)}%</div><div class="lw-stat-sub">批次越到后面，同时在跑的回答越少</div></div>
         </div>
-        <div class="lw-callout">${st.async ? '不等最长的那 10%，把它们留到下一轮继续生成（或者丢弃）。利用率明显提高，代价是这些回答会由更旧的策略生成，训练时要处理这种"离策略"的偏差。' : '同步模式下，最后一段时间只有少数几个回答还在生成，batch 很小，GPU 大部分算力闲置。'}</div>`;
+        <div class="lw-callout">${st.async ? '不等最长的那 10%，把它们留到下一轮继续生成（或者丢弃）。利用率明显提高，代价是这些回答会由更旧的策略生成，训练时要处理这种"离策略"的偏差。' : '同步模式下，最后一段时间只有少数几个回答还在生成，批很小，GPU 大部分算力闲置。'}</div>`;
     }
     $('[data-n]').addEventListener('input', (e) => { st.n = +e.target.value; update(); });
     $('[data-tail]').addEventListener('input', (e) => { st.tail = +e.target.value; update(); });

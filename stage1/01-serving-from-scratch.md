@@ -80,7 +80,7 @@ flowchart LR
 
 ## 4. 实现中的三个问题
 
-[项目 1](stage1/boss-miniserve.md) 的 `server.py` 实现了这套结构。写的时候有三个地方容易出错。
+[项目 1](stage1/project-miniserve.md) 的 `server.py` 实现了这套结构。写的时候有三个地方容易出错。
 
 ### 4.1 跨线程投递 token
 
@@ -211,13 +211,20 @@ curl -s http://localhost:8000/metrics
 
 两个请求的输出会交替出现。随机权重的模型输出的是无意义的文字，这里只关心它们是否同时在生成。`/metrics` 返回引擎的状态：正在运行和排队的序列数、空闲的 KV 块数、累计的抢占次数等。
 
+## 小结
+
+- 在接口里直接调用模型，请求只能排队；静态凑批提高了吞吐，但整批要等最长的序列结束才返回。
+- 引擎循环在独立的线程里按步推进，每个请求一个队列。跨线程投递结果要用 `call_soon_threadsafe`。
+- 客户端断开时要显式通知引擎取消，否则序列会一直生成到 `max_tokens`，占着批中的位置和 KV Cache。
+- 调度的单位是序列，不是 HTTP 请求：一个请求可以包含多个序列，各自的长度、结束时间和 KV 块都不同。
+
 ## 自测
 
-<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "第二版的凑批服务吞吐提高了，但为什么批里输出短的请求也要等很久？", "options": ["凑批要等满 MAX_WAIT 才开始计算", "整批要等最长的序列生成完才一起返回", "批里的请求要排队依次计算", "padding 让短请求的计算量变得和长请求一样大"], "answer": 1, "explain": "静态的批一旦开始，就要等最长的序列结束才能返回结果和接收新请求。已经写完的序列只能占着位置空转。连续批处理让序列在每一步都可以加入或离开，解决了这个问题。"}, {"q": "引擎线程生成了一个 token，为什么要用 <code>loop.call_soon_threadsafe(q.put_nowait, item)</code> 投递，而不是直接调用 <code>q.put_nowait(item)</code>？", "options": ["直接调用会阻塞引擎线程，直到客户端读走这个 token", "<code>put_nowait</code> 只能在协程里调用", "<code>asyncio.Queue</code> 不是线程安全的，直接调用也不会唤醒事件循环", "直接调用会让 token 的顺序颠倒"], "answer": 2, "explain": "asyncio 的对象只能在所属事件循环的线程里操作。<code>call_soon_threadsafe</code> 把调用交给事件循环线程执行，并唤醒它。<code>put_nowait</code> 本身是普通方法，不阻塞，也能在普通函数里调用，只是不能跨线程。"}, {"q": "用户在输出到一半时关掉了页面。如果服务端没有向引擎发送取消命令，会发生什么？", "options": ["FastAPI 会自动通知引擎，没有影响", "序列继续生成到 max_tokens，一直占着批中的位置和 KV Cache", "引擎线程写入已关闭的连接时崩溃", "序列立即被抢占，但统计中记为失败"], "answer": 1, "explain": "连接断开只会让协程里的 await 被取消，引擎线程并不知道。引擎通过队列投递结果，不直接写连接，所以不会崩溃，但会白白算完剩下的 token。"}, {"q": "调度器为什么以序列（Sequence）而不是 HTTP 请求为单位管理状态？", "options": ["HTTP 请求对象无法跨线程传递", "一个请求可能包含多个序列，它们的长度、结束时间和 KV 块各不相同", "FastAPI 不允许在处理函数之外访问请求对象", "这样多个序列可以共用一个 block_table"], "answer": 1, "explain": "比如 n > 1 时一个请求要生成多个候选，它们可能一个先结束、一个还在生成，KV 块也要分别释放。HTTP 请求只是外层的连接。前缀相同的块可以共享，但每个序列仍有自己的 block_table。"}]'></div>
+<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "第二版的凑批服务吞吐提高了，但为什么批里输出短的请求也要等很久？", "options": ["凑批要等满 MAX_WAIT 才开始计算", "整批要等最长的序列生成完才一起返回", "批里的请求要排队依次计算", "padding 让短请求的计算量变得和长请求一样大"], "answer": 1, "explain": "静态的批一旦开始，就要等最长的序列结束才能返回结果和接收新请求。已经写完的序列只能占着位置空转。连续批处理让序列在每一步都可以加入或离开，解决了这个问题。"}, {"q": "引擎线程生成了一个 token，为什么要用 <code>loop.call_soon_threadsafe(q.put_nowait, item)</code> 投递，而不是直接调用 <code>q.put_nowait(item)</code>？", "options": ["直接调用会阻塞引擎线程，直到客户端把这个 token 从队列里读走才能继续", "<code>put_nowait</code> 只能在协程里调用", "<code>asyncio.Queue</code> 不是线程安全的，直接调用也不会唤醒事件循环", "直接调用会让 token 的顺序颠倒"], "answer": 2, "explain": "asyncio 的对象只能在所属事件循环的线程里操作。<code>call_soon_threadsafe</code> 把调用交给事件循环线程执行，并唤醒它。<code>put_nowait</code> 本身是普通方法，不阻塞，也能在普通函数里调用，只是不能跨线程。"}, {"q": "用户在输出到一半时关掉了页面。如果服务端没有向引擎发送取消命令，会发生什么？", "options": ["FastAPI 检测到连接断开后，会自动通知引擎线程停止这个序列的生成，不需要额外处理", "序列继续生成到 max_tokens，一直占着批中的位置和 KV Cache", "引擎线程写入已关闭的连接时崩溃", "序列立即被抢占，但统计中记为失败"], "answer": 1, "explain": "连接断开只会让协程里的 await 被取消，引擎线程并不知道。引擎通过队列投递结果，不直接写连接，所以不会崩溃，但会白白算完剩下的 token。"}, {"q": "调度器为什么以序列（Sequence）而不是 HTTP 请求为单位管理状态？", "options": ["HTTP 请求对象无法跨线程传递", "一个请求可能包含多个序列，它们的长度、结束时间和 KV 块各不相同", "FastAPI 不允许在处理函数之外访问请求对象，引擎线程拿不到它，只能另建结构", "这样同一个请求的多个序列可以共用一个 block_table，节省块表的开销"], "answer": 1, "explain": "比如 n > 1 时一个请求要生成多个候选，它们可能一个先结束、一个还在生成，KV 块也要分别释放。HTTP 请求只是外层的连接。前缀相同的块可以共享，但每个序列仍有自己的 block_table。"}]'></div>
 
 ## 延伸阅读
 
 - 原书第 3 章 *Build an Online LLM Serving Service from Scratch*、*A General Design for Single-Model LLM Serving*。
-- [项目 1：MiniServe](stage1/boss-miniserve.md)，这一节的结构在项目中的完整实现。
+- [项目 1：MiniServe](stage1/project-miniserve.md)，这一节的结构在项目中的完整实现。
 - Python 文档 [Developing with asyncio](https://docs.python.org/3/library/asyncio-dev.html) 中关于线程安全的说明。
 - vLLM 博客 [vLLM V1: A Major Upgrade to vLLM's Core Architecture](https://blog.vllm.ai/2025/01/27/v1-alpha-release.html)，介绍了 API 服务、引擎核心和 worker 的多进程结构。

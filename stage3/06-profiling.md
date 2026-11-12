@@ -35,7 +35,7 @@ flowchart TD
 
 ## 3. CPU 开销与 CUDA Graph
 
-decode 时最常见的瓶颈不在 GPU 上。每生成一个 token，模型要执行几百个 kernel，每个 kernel 都要经过 Python 解释器、PyTorch 的算子分派和 CUDA 的发射调用，在 CPU 上花费几微秒到十几微秒。模型小、batch 小的时候，每个 kernel 在 GPU 上只运行几微秒，CPU 发射的速度跟不上 GPU 执行的速度，GPU 大部分时间在空等。
+decode 时最常见的瓶颈不在 GPU 上。每生成一个 token，模型要执行几百个 kernel，每个 kernel 都要经过 Python 解释器、PyTorch 的算子分派和 CUDA 的发射调用，在 CPU 上花费几微秒到十几微秒。模型小、批小的时候，每个 kernel 在 GPU 上只运行几微秒，CPU 发射的速度跟不上 GPU 执行的速度，GPU 大部分时间在空等。
 
 <div class="llm-widget" data-widget="launch-timeline"></div>
 
@@ -43,7 +43,7 @@ decode 时最常见的瓶颈不在 GPU 上。每生成一个 token，模型要�
 
 **CUDA Graph** 是解决这个问题的主要手段。它把一段 GPU 操作录制成一张图，之后一次调用就能重放整张图，CPU 只需要发射一次。它的限制是：
 
-- 图里的所有操作、张量的形状和地址在录制时就固定了。所以 vLLM 在启动时为一系列 batch 大小（1、2、4、8、16……）分别录制，运行时把实际的 batch 补齐到最近的一档。
+- 图里的所有操作、张量的形状和地址在录制时就固定了。所以 vLLM 在启动时为一系列批大小（1、2、4、8、16……）分别录制，运行时把实际的批补齐到最近的一档。
 - 录制要占用一些显存和启动时间。vLLM 启动日志里的 `Capturing CUDA graphs` 就是这一步。
 - 图中不能有依赖 CPU 判断的分支。注意力的元数据每一步都在变，所以 vLLM 结合 `torch.compile` 使用分段的 CUDA Graph：注意力之外的部分录进图里，注意力单独执行，或者使用支持 CUDA Graph 的注意力后端。
 
@@ -142,9 +142,16 @@ ncu --set full -k regex:_flash_fwd -c 3 -o flash_report python bench.py
 - **GPU**：用 Qwen3-0.6B 分别以默认配置和 `--enforce-eager` 启动 vLLM，在并发 1 下压测，比较 ITL。再换成 Qwen3-8B 重复一次。差距在哪个模型上更大？用本节的时间线组件解释。
 - **GPU**：用 `nsys` 采集一次压测，在时间线上找到一步 decode，数一数它包含多少个 kernel，哪个 kernel 最耗时。
 
+## 小结
+
+- `nvidia-smi` 的利用率只表示采样周期内有 kernel 在运行的时间比例，不代表算力用满。要在时间线上看 kernel 之间的空隙。
+- 小模型的 decode 常常受 CPU 发射 kernel 的开销限制。CUDA Graph 把一整步的 kernel 录下来，一次重放。
+- CUDA Graph 录制时形状就固定了，所以要按多档批大小分别录制，运行时把批补齐到最近的一档。
+- 连续存放的 KV Cache 每一步都要 `torch.cat`，复制整个缓存；分页的 KV Cache 没有这个开销。
+
 ## 自测
 
-<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "nvidia-smi 显示 GPU 利用率 95%，但小模型的 decode 速度远低于预期。下一步最应该做什么？", "options": ["换一张更快的 GPU", "用 Nsight Systems 看时间线，检查 kernel 之间是否有大量空隙", "增大 max_num_seqs", "量化模型"], "answer": 1, "explain": "nvidia-smi 的利用率只表示采样周期内有 kernel 在运行的时间比例。kernel 之间的空隙只有在时间线上才能看到，空隙多说明 GPU 在等 CPU 发射。"}, {"q": "CUDA Graph 为什么能明显加快小模型的 decode？", "options": ["它让每个 kernel 本身运行得更快", "它把一整步的 kernel 录制下来一次重放，省掉了每个 kernel 在 CPU 上的分派和发射开销", "它减少了显存占用", "它自动融合了算子"], "answer": 1, "explain": "小模型每个 kernel 在 GPU 上只运行几微秒，CPU 发射一个 kernel 也要几微秒到十几微秒，GPU 大部分时间在空等。图重放让 CPU 只发射一次。"}, {"q": "vLLM 为什么要为 1、2、4、8 等多种 batch 大小分别录制 CUDA Graph？", "options": ["为了测试性能", "CUDA Graph 录制时形状就固定了，运行时把实际的 batch 补齐到最近的一档才能重放", "因为不同 batch 用不同的模型", "为了节省显存"], "answer": 1, "explain": "图中每个 kernel 的参数、张量的形状和地址都是录制时确定的。为每一档分别录制，再把 batch 补齐，是在灵活性和开销之间的折中。"}, {"q": "在 profile_decode.py 的结果中，aten::cat 的耗时随上下文变长而增加。原因是什么？", "options": ["RoPE 的计算量随长度增长", "Hugging Face 的 DynamicCache 每一步用 torch.cat 把新的 K、V 拼到旧缓存后面，每次都要复制整个缓存", "注意力的计算量随长度增长", "分词变慢了"], "answer": 1, "explain": "这正是连续存放的 KV Cache 的问题。分页 KV Cache 预先分配好块，新 token 的 K、V 直接写入槽位，不需要复制已有的内容。"}]'></div>
+<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "nvidia-smi 显示 GPU 利用率 95%，但小模型的 decode 速度远低于预期。下一步最应该做什么？", "options": ["换一张算力更高的 GPU，利用率已经到顶了", "用 Nsight Systems 看时间线上 kernel 之间的空隙", "增大 max_num_seqs，让更多请求进入同一批来摊薄开销", "量化模型"], "answer": 1, "explain": "nvidia-smi 的利用率只表示采样周期内有 kernel 在运行的时间比例。kernel 之间的空隙只有在时间线上才能看到，空隙多说明 GPU 在等 CPU 发射。"}, {"q": "CUDA Graph 为什么能明显加快小模型的 decode？", "options": ["它让每个 kernel 本身运行得更快", "把一整步的 kernel 录下来一次重放，省掉逐个发射的 CPU 开销", "它减少了显存占用", "它在录制时自动把相邻的算子融合成一个 kernel，减少了显存的往返读写"], "answer": 1, "explain": "小模型每个 kernel 在 GPU 上只运行几微秒，CPU 发射一个 kernel 也要几微秒到十几微秒，GPU 大部分时间在空等。图重放让 CPU 只发射一次。"}, {"q": "vLLM 为什么要为 1、2、4、8 等多种批大小分别录制 CUDA Graph？", "options": ["为了测试性能", "录制时形状就固定了，实际的批要补齐到最近的一档才能重放", "因为不同的批大小会走不同的模型分支，每个分支都需要单独编译一次", "为了节省显存，小批用小图"], "answer": 1, "explain": "图中每个 kernel 的参数、张量的形状和地址都是录制时确定的。为每一档分别录制，再把批补齐，是在灵活性和开销之间的折中。"}, {"q": "在 profile_decode.py 的结果中，aten::cat 的耗时随上下文变长而增加。原因是什么？", "options": ["RoPE 的旋转角度表每一步都要随上下文变长而重新生成、再拼接到旧表后面，计算量随长度增长", "DynamicCache 每一步用 torch.cat 拼接，每次都要复制整个缓存", "注意力的计算量随长度增长", "分词变慢了"], "answer": 1, "explain": "这正是连续存放的 KV Cache 的问题。分页 KV Cache 预先分配好块，新 token 的 K、V 直接写入槽位，不需要复制已有的内容。"}]'></div>
 
 ## 延伸阅读
 

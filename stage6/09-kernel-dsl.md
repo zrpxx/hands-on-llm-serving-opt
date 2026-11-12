@@ -1,6 +1,6 @@
 # 6.9 算子 DSL：TileLang 与 CuTe DSL
 
-> 书外内容。[3.3 节](stage3/03-triton-kernels.md)用 Triton 写了几个融合算子，[项目 3](stage3/boss-kernel-forge.md) 实现了 RMSNorm、SwiGLU、FlashAttention 等 kernel。本节比较近两年流行的几种 kernel 编程方式。TileLang 和 CuTe DSL 都需要 NVIDIA GPU 才能编译运行，本节的代码只用于阅读。
+> 书外内容。[3.3 节](stage3/03-triton-kernels.md)用 Triton 写了几个融合算子，[项目 3](stage3/project-kernel-forge.md) 实现了 RMSNorm、SwiGLU、FlashAttention 等 kernel。本节比较近两年流行的几种 kernel 编程方式。TileLang 和 CuTe DSL 都需要 NVIDIA GPU 才能编译运行，本节的代码只用于阅读。
 
 推理引擎的性能最终落在 kernel 上。2024 年以前，写高性能 kernel 基本只有两条路：直接写 CUDA C++（配合 CUTLASS 模板库），或者用 Triton。近两年出现了一批新的选择，DeepSeek 的 DeepInfer 和 V3.2 的稀疏注意力用 TileLang，FlashAttention-4 用 CuTe DSL。它们的出现与硬件的变化直接相关。
 
@@ -101,9 +101,15 @@ def gemm_kernel(gA: cute.Tensor, gB: cute.Tensor, gC: cute.Tensor, mma: cute.Til
 - **读代码**：读 DeepInfer 的 `deepinfer/model_executor/layers/tilelang_ops` 中的一个算子，说明它的网格怎样划分、用了几级流水线。
 - **GPU（Hopper 及以上）**：安装 TileLang，运行本节的矩阵乘法，与 `torch.matmul` 比较 4096 × 4096 × 4096 的耗时；再把 `num_stages` 改为 1、2、4，观察性能的变化。
 
+## 小结
+
+- Triton 把数据放在哪里交给编译器决定；TileLang 显式声明共享内存和寄存器，显式写出数据搬运，可以表达注意力这类更复杂的 kernel。
+- 流水线的级数越多，越能掩盖显存延迟，占用的共享内存也越多。
+- 常见形状的矩阵乘法优先用 cuBLAS、CUTLASS、DeepGEMM 等现成的库，DSL 的价值在融合、稀疏和注意力这类库覆盖不到的算子。
+
 ## 自测
 
-<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "与 Triton 相比，TileLang 在内存层次上的主要不同是：", "options": ["TileLang 不使用共享内存", "共享内存和寄存器显式声明，数据搬运用 T.copy 显式写出；Triton 中数据放在哪里由编译器决定", "TileLang 只能写逐元素算子", "两者没有区别"], "answer": 1, "explain": "TileLang 默认在 tile 层面写，需要时可以下探到线程级别，适合注意力这类复杂的 kernel。"}, {"q": "T.Pipelined(..., num_stages=3) 的作用是：", "options": ["把循环展开 3 次", "生成三级流水线：在计算当前块的同时，异步搬运后面的块", "用 3 个线程块计算", "把 K 切成 3 段"], "answer": 1, "explain": "在 Hopper 上会用到 TMA 异步搬运。级数越多越能掩盖延迟，但占用更多共享内存。"}, {"q": "推理引擎需要一个大小常见的 BF16 矩阵乘法。最合理的做法是：", "options": ["用 Triton 自己写一个", "优先使用 cuBLAS、CUTLASS、DeepGEMM 等现成的库", "用 CuTe DSL 从头写", "在 CPU 上计算"], "answer": 1, "explain": "自己写的 GEMM 很难超过这些高度调优的库。DSL 的价值在于融合、稀疏、注意力这类库覆盖不到的算子。"}]'></div>
+<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "与 Triton 相比，TileLang 在内存层次上的主要不同是：", "options": ["TileLang 不使用共享内存，数据直接从显存读进寄存器", "共享内存和寄存器显式声明，数据搬运也显式写出", "TileLang 只能写逐元素的算子，不能写矩阵乘法", "两者没有区别，只是语法不同"], "answer": 1, "explain": "TileLang 默认在 tile 层面写，需要时可以下探到线程级别，适合注意力这类复杂的 kernel。"}, {"q": "T.Pipelined(..., num_stages=3) 的作用是：", "options": ["把循环体展开 3 次，减少分支判断带来的开销", "生成三级流水线：在计算当前块的同时，异步搬运后面的块", "用 3 个线程块计算", "把归约维度 K 切成 3 段并行计算"], "answer": 1, "explain": "在 Hopper 上会用到 TMA 异步搬运。级数越多越能掩盖延迟，但占用更多共享内存。"}, {"q": "推理引擎需要一个大小常见的 BF16 矩阵乘法。最合理的做法是：", "options": ["用 Triton 自己写一个，并用 autotune 针对这个形状调优", "优先使用 cuBLAS、CUTLASS、DeepGEMM 等现成的库", "用 CuTe DSL 从头写", "把这一步搬到 CPU 上，用 MKL 计算"], "answer": 1, "explain": "自己写的 GEMM 很难超过这些高度调优的库。DSL 的价值在于融合、稀疏、注意力这类库覆盖不到的算子。"}]'></div>
 
 ## 延伸阅读
 

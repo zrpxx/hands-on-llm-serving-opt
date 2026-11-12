@@ -68,7 +68,7 @@ add_kernel[grid](x, y, out, n, BLOCK=1024)
 | `tl.constexpr` | 编译期常量，用于块大小、开关等；每个不同的值会编译出一个不同的 kernel |
 | `tl.dot` | 块与块的矩阵乘法，编译为 Tensor Core 指令 |
 
-再看一个归约的例子，[项目 3](stage3/boss-kernel-forge.md) 第 1 步的 RMSNorm。每个 program 处理一行，整行一次读入：
+再看一个归约的例子，[项目 3](stage3/project-kernel-forge.md) 第 1 步的 RMSNorm。每个 program 处理一行，整行一次读入：
 
 ```python
 @triton.jit
@@ -146,9 +146,16 @@ FORGE_IMPL=solution python -m pytest -q tests -k "step01 or step02"
 
 有 GPU 时，运行 `bench.py`，比较融合的 RMSNorm、SwiGLU 与 PyTorch 逐行实现的耗时，并计算有效带宽（读写的字节数除以耗时），和显卡的峰值带宽（[0.5 节](stage0/05-gpu-specs.md)）比较。一个写得好的逐元素 kernel 应该能达到峰值带宽的 80% 以上。
 
+## 小结
+
+- 数据量小时，每个 kernel 的固定开销是大头，融合省下的主要是启动次数；数据量大时，省下的是中间结果在显存中的往返。
+- Triton 中 `BLOCK` 往往大于真实长度，越界的位置用 mask 填 0，求均值时除以真实长度。
+- `TRITON_INTERPRET=1` 在 CPU 上解释执行，用来验证正确性和调试，不能用来测性能。
+- 块大小、`num_stages` 这类参数的最优值取决于形状和显卡，交给 `@triton.autotune` 去选。
+
 ## 自测
 
-<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "decode 阶段只有 16 个 token 时，把残差加 RMSNorm 的六个 kernel 融合成一个，收益主要来自哪里？", "options": ["计算量减少", "每个 kernel 的固定开销（启动、调度、同步）少了五份；此时数据量很小，固定开销是大头", "显存占用减少", "精度提高"], "answer": 1, "explain": "16 个 token 的张量只有几百 KB，在 H100 上读写不到 1 微秒，而每个 kernel 的固定开销有几微秒。token 多时，收益才主要来自读写量的减少。"}, {"q": "Triton 的 RMSNorm kernel 中，D = 96，BLOCK 取 128。求均方时应该除以多少？越界的位置应该怎样处理？", "options": ["除以 128；越界位置不用管", "除以 96；读取时用 mask 让越界位置填 0，不影响平方和", "除以 96；越界位置填 1", "BLOCK 必须等于 D，不能是 128"], "answer": 1, "explain": "tl.arange 的长度必须是 2 的幂，所以 BLOCK 往往大于真实长度。mask 加 other=0.0 保证越界位置对求和没有贡献，除数要用真实的 D。"}, {"q": "关于 TRITON_INTERPRET=1，下面哪个说法正确？", "options": ["它让 kernel 在 CPU 上以接近 GPU 的速度运行", "它在 CPU 上逐个 program 解释执行 kernel，适合验证正确性和调试，但不能用来测性能，也发现不了共享内存不足等 GPU 特有的问题", "它会把 kernel 编译成 CUDA 代码", "它只支持逐元素的算子"], "answer": 1, "explain": "解释器用 NumPy 模拟每个 program 的执行，可以打印中间结果、单步调试。性能和资源相关的问题只有在 GPU 上才能看到。"}, {"q": "@triton.autotune 中的 num_stages 控制什么？", "options": ["kernel 被调用的次数", "软件流水线的级数：计算当前块的同时预取后面几块，隐藏显存延迟", "program 的数量", "精度"], "answer": 1, "explain": "级数越多，能隐藏的延迟越长，但占用的共享内存也越多。最优值取决于块大小和显卡，所以交给自动调优去选。"}]'></div>
+<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "decode 阶段只有 16 个 token 时，把残差加 RMSNorm 的六个 kernel 融合成一个，收益主要来自哪里？", "options": ["六个 kernel 的计算合并之后，总的浮点运算次数大幅减少了", "每个 kernel 的固定开销少了五份，数据量小时它是大头", "六个中间张量不再保留，显存占用明显减少", "精度提高"], "answer": 1, "explain": "16 个 token 的张量只有几百 KB，在 H100 上读写不到 1 微秒，而每个 kernel 的固定开销有几微秒。token 多时，收益才主要来自读写量的减少。"}, {"q": "Triton 的 RMSNorm kernel 中，D = 96，BLOCK 取 128。求均方时应该除以多少？越界的位置应该怎样处理？", "options": ["除以 128；越界位置读到的值很小，可以不用管", "除以 96；读取时用 mask 让越界位置填 0，不影响平方和", "除以 96；越界位置填 1", "BLOCK 必须严格等于 D，取 128 时编译阶段就会直接报错，无法运行"], "answer": 1, "explain": "tl.arange 的长度必须是 2 的幂，所以 BLOCK 往往大于真实长度。mask 加 other=0.0 保证越界位置对求和没有贡献，除数要用真实的 D。"}, {"q": "关于 TRITON_INTERPRET=1，下面哪个说法正确？", "options": ["它让 kernel 在 CPU 上以接近 GPU 的速度运行", "在 CPU 上解释执行，适合验证正确性，不能用来测性能", "它会把 kernel 编译成 CUDA 代码，再交给 nvcc 生成可执行文件", "它只支持逐元素的算子"], "answer": 1, "explain": "解释器用 NumPy 模拟每个 program 的执行，可以打印中间结果、单步调试。性能和资源相关的问题只有在 GPU 上才能看到。"}, {"q": "@triton.autotune 中的 num_stages 控制什么？", "options": ["kernel 在一次前向中被重复调用的次数，用来平摊每次启动的固定开销", "软件流水线的级数：计算当前块的同时预取后面几块，隐藏显存延迟", "同时运行的 program 数量，也就是并行度", "精度"], "answer": 1, "explain": "级数越多，能隐藏的延迟越长，但占用的共享内存也越多。最优值取决于块大小和显卡，所以交给自动调优去选。"}]'></div>
 
 ## 延伸阅读
 

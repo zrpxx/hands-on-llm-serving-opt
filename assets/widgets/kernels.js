@@ -414,7 +414,7 @@
     container.innerHTML = `
       <div class="lw-card">
         <div class="lw-header"><h4 class="lw-title">并发增大时，投机解码还划算吗</h4></div>
-        <p class="lw-subtitle">按 Roofline 估算一步 decode 的耗时：读权重和计算取较大者，再加上注意力的时间（读 KV Cache 和计算取较大者）。投机解码每轮要验证 batch ×（K+1）个 token，草稿开销按目标的 5% 计（类似 EAGLE 这种很小的草稿头）。</p>
+        <p class="lw-subtitle">按 Roofline 估算一步 decode 的耗时：读权重和计算取较大者，再加上注意力的时间（读 KV Cache 和计算取较大者）。投机解码每轮要验证批大小 ×（K+1）个 token，草稿开销按目标的 5% 计（类似 EAGLE 这种很小的草稿头）。</p>
         <div class="lw-controls">
           <div class="lw-control"><label>GPU</label><select data-gpu>${Object.keys(GP).map((k) => `<option value="${k}" ${k === st.gpu ? 'selected' : ''}>${GP[k].name}</option>`).join('')}</select></div>
           <div class="lw-control"><label>模型</label><select data-model>${Object.keys(MD).map((k) => `<option value="${k}" ${k === st.model ? 'selected' : ''}>${MD[k].name}</option>`).join('')}</select></div>
@@ -515,7 +515,7 @@
     container.innerHTML = `
       <div class="lw-card">
         <div class="lw-header"><h4 class="lw-title">一步 decode 的时间线</h4></div>
-        <p class="lw-subtitle">batch 为 1、上下文 1024 的一步 decode。每个 kernel 的 GPU 耗时按读的字节数估算（最短 2.5 微秒）。逐个发射时，CPU 每发射一个 kernel 约需 12 微秒（Python、PyTorch 分派和 CUDA 调用）；CUDA Graph 一次发射整张图。</p>
+        <p class="lw-subtitle">批大小为 1、上下文 1024 的一步 decode。每个 kernel 的 GPU 耗时按读的字节数估算（最短 2.5 微秒）。逐个发射时，CPU 每发射一个 kernel 约需 12 微秒（Python、PyTorch 分派和 CUDA 调用）；CUDA Graph 一次发射整张图。</p>
         <div class="lw-controls">
           <div class="lw-control"><label>模型</label><select data-model>${Object.keys(MD).map((k) => `<option value="${k}" ${k === st.model ? 'selected' : ''}>${MD[k].name}</option>`).join('')}</select></div>
           <div class="lw-control"><label>GPU</label><select data-gpu>${Object.keys(GP).map((k) => `<option value="${k}" ${k === st.gpu ? 'selected' : ''}>${GP[k].name}</option>`).join('')}</select></div>
@@ -559,7 +559,7 @@
           <div class="lw-stat"><div class="lw-stat-label">GPU 实际计算</div><div class="lw-stat-value">${(r.busy * 1e3).toFixed(2)} ms</div><div class="lw-stat-sub">不考虑 CPU 时的下限</div></div>
         </div>
         <div class="lw-callout">${st.graph
-          ? 'CUDA Graph 把整步的 kernel 录制下来，之后一次调用重放，CPU 的开销只剩一次发射，kernel 之间几乎没有空隙。代价是输入的形状必须固定，所以 vLLM 会为若干种 batch 大小分别录制。'
+          ? 'CUDA Graph 把整步的 kernel 录制下来，之后一次调用重放，CPU 的开销只剩一次发射，kernel 之间几乎没有空隙。代价是输入的形状必须固定，所以 vLLM 会为若干种批大小分别录制。'
           : util < 0.6 ? 'GPU 一大半时间在等 CPU 发射下一个 kernel。这就是前面提到的"GPU 利用率看起来不低，kernel 之间却有大量空隙"。模型越小、GPU 越快，这个问题越严重。'
           : '模型足够大时，每个 kernel 的 GPU 耗时超过了发射开销，CPU 能跑在 GPU 前面，空隙就消失了。'}</div>`;
     }

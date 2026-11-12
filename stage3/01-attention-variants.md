@@ -25,7 +25,7 @@
 
 两者相等是 MHA，后者为 1 是 MQA，介于两者之间是 GQA。
 
-GQA 对推理的意义不只是省显存。decode 时，一组 K、V 被同组的几个查询头共用，读一次 KV 可以做几倍的计算，算术强度（[0.7 节](stage0/07-roofline.md)）提高了。好的注意力 kernel 会把同一组的查询头放在一起处理，充分利用这一点。[项目 1](stage1/boss-miniserve.md) 和项目 3 的 kernel 中，第 $h$ 个查询头读第 $h / (n_{\text{heads}} / n_{\text{kv}})$ 个 KV 头，就是 GQA 的实现。
+GQA 对推理的意义不只是省显存。decode 时，一组 K、V 被同组的几个查询头共用，读一次 KV 可以做几倍的计算，算术强度（[0.7 节](stage0/07-roofline.md)）提高了。好的注意力 kernel 会把同一组的查询头放在一起处理，充分利用这一点。[项目 1](stage1/project-miniserve.md) 和项目 3 的 kernel 中，第 $h$ 个查询头读第 $h / (n_{\text{heads}} / n_{\text{kv}})$ 个 KV 头，就是 GQA 的实现。
 
 ## 2. MLA
 
@@ -101,9 +101,15 @@ gpt-oss 还使用了 **attention sink**：每个头有一个可学习的偏置�
 - **结构决定了需要什么 kernel。** MLA 需要专门的 kernel（FlashMLA、FlashInfer 的 MLA kernel），滑动窗口需要支持窗口掩码，attention sink 需要 kernel 支持额外的分母项。新模型发布后，推理引擎往往要过一段时间才能高效地支持它，这是选型时要考虑的。
 - **结构影响并行方式。** MLA 只有一份隐向量，没有多个 KV 头可以在张量并行时切分，每张卡都要存完整的 KV Cache。DeepSeek 的部署因此对注意力部分用数据并行，第 4 部分会讨论。
 
+## 小结
+
+- KV Cache 的大小由 KV 头数决定。GQA 让多个查询头共用一组 K、V，既省显存，也提高了 decode 注意力的算术强度。
+- MLA 每个 token 每层只缓存一个压缩的隐向量。decode 时用矩阵吸收直接在隐空间计算，不把它解压成每个头的 K、V。
+- 滑动窗口层的 KV 与上下文长度无关。混合注意力的模型里，KV 的增长主要来自少数全局层。
+
 ## 自测
 
-<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "一个模型的 config.json 中 num_attention_heads 为 64，num_key_value_heads 为 8。它的 KV Cache 是同样结构的 MHA 的多少？", "options": ["1/64", "1/8", "1/4", "一样大"], "answer": 1, "explain": "KV Cache 的大小由 KV 头数决定。64 个查询头共用 8 组 K、V，每 8 个查询头一组，是 MHA 的 1/8。"}, {"q": "MLA 在 decode 时为什么要做矩阵吸收，而不是先把隐向量解压成每个头的 K、V？", "options": ["解压会损失精度", "解压要在每一步临时生成全部 token、全部头的 K、V，读写量远大于缓存本身，压缩就失去了意义", "吸收之后 KV Cache 变得更小", "吸收之后不需要 RoPE"], "answer": 1, "explain": "吸收后查询先变换到隐空间，直接与缓存的隐向量计算，所有头共用一份隐向量，相当于一个 512 维的 MQA，读的只是缓存本身。"}, {"q": "Gemma 3 每 6 层中有 5 层是窗口 1024 的局部注意力。上下文从 8K 增加到 128K 时，它的 KV Cache 大约怎样变化？", "options": ["增加 16 倍，和普通模型一样", "几乎不变", "增长得比普通模型慢得多，主要由占 1/6 的全局层随上下文增长", "变小"], "answer": 2, "explain": "局部层每层最多存 1024 个 token，与上下文长度无关；只有全局层的 KV 随上下文线性增长。上下文越长，这种设计节省得越多。"}, {"q": "关于 GQA 对 decode 性能的影响，下面哪个说法正确？", "options": ["GQA 只减少显存占用，对速度没有影响", "一组 K、V 被多个查询头共用，读一次 KV 能做几倍的计算，注意力的算术强度提高", "GQA 让 decode 变成计算瓶颈", "GQA 需要更多的 KV 头"], "answer": 1, "explain": "decode 的注意力是带宽瓶颈，减少读取量直接带来加速。kernel 把同组的查询头放在一起处理，才能充分利用这一点。"}]'></div>
+<div class="llm-widget" data-widget="quiz" data-questions='[{"q": "一个模型的 config.json 中 num_attention_heads 为 64，num_key_value_heads 为 8。它的 KV Cache 是同样结构的 MHA 的多少？", "options": ["1/64", "1/8", "1/4", "一样大"], "answer": 1, "explain": "KV Cache 的大小由 KV 头数决定。64 个查询头共用 8 组 K、V，每 8 个查询头一组，是 MHA 的 1/8。"}, {"q": "MLA 在 decode 时为什么要做矩阵吸收，而不是先把隐向量解压成每个头的 K、V？", "options": ["解压用到的投影矩阵是低秩的，每做一次都会损失精度，误差在长上下文下逐步累积", "解压要在每一步临时生成全部 token、全部头的 K、V，读写量远超缓存本身", "吸收之后缓存的隐向量维度更低，KV Cache 变得更小", "吸收之后不需要 RoPE"], "answer": 1, "explain": "吸收后查询先变换到隐空间，直接与缓存的隐向量计算，所有头共用一份隐向量，相当于一个 512 维的 MQA，读的只是缓存本身。"}, {"q": "Gemma 3 每 6 层中有 5 层是窗口 1024 的局部注意力。上下文从 8K 增加到 128K 时，它的 KV Cache 大约怎样变化？", "options": ["增加约 16 倍，和所有层都使用全局注意力的普通模型完全一样，没有区别", "几乎不变，因为所有层的 KV 都被窗口限制住了", "增长得比普通模型慢得多，主要由占 1/6 的全局层随上下文增长", "变小"], "answer": 2, "explain": "局部层每层最多存 1024 个 token，与上下文长度无关；只有全局层的 KV 随上下文线性增长。上下文越长，这种设计节省得越多。"}, {"q": "关于 GQA 对 decode 性能的影响，下面哪个说法正确？", "options": ["GQA 只减少显存占用，每一步要读的数据和计算量都不变", "一组 K、V 被多个查询头共用，读一次能做几倍的计算", "GQA 让 decode 的注意力从带宽瓶颈变成了计算瓶颈", "GQA 需要更多的 KV 头"], "answer": 1, "explain": "decode 的注意力是带宽瓶颈，减少读取量直接带来加速。kernel 把同组的查询头放在一起处理，才能充分利用这一点。"}]'></div>
 
 ## 延伸阅读
 

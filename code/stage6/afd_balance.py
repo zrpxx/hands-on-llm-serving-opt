@@ -39,18 +39,18 @@ def main():
     ap.add_argument("--ctx", type=int, default=4096, help="平均上下文长度")
     ap.add_argument("--ep", type=int, default=32, help="专家并行的卡数")
     args = ap.parse_args()
-    print(f"上下文 {args.ctx} token，EP = {args.ep}；H800 的平衡点：BF16 约 {FLOPS_BF16 / BW:.0f}、FP8 约 {FLOPS_FP8 / BW:.0f} FLOP/字节\n")
+    print(f"上下文 {args.ctx} token，EP = {args.ep}；H800 的拐点：BF16 约 {FLOPS_BF16 / BW:.0f}、FP8 约 {FLOPS_FP8 / BW:.0f} FLOP/字节\n")
     for name, m in MODELS.items():
         print(name)
-        print(f"{'每卡 batch':>10s}{'Attention 强度':>16s}{'MoE 强度':>10s}{'Attention':>12s}{'MoE':>10s}")
+        print(f"{'每卡批大小':>10s}{'Attention 强度':>16s}{'MoE 强度':>10s}{'Attention':>12s}{'MoE':>10s}")
         for b in [16, 64, 256, 1024]:
             ta, ia = attn(m, b, args.ctx)
             tm, im = moe(m, b * args.ep, args.ep)
             print(f"{b:>10d}{ia:>16.0f}{im:>10.0f}{ta * 1e6:>10.0f} us{tm * 1e6:>8.0f} us")
         print()
-    print("Attention 的算术强度与 batch 无关：每个请求读的是自己的 KV，batch 再大也不能复用。")
-    print("MoE 的算术强度随 batch 线性增长：同一份专家权重被更多 token 复用。")
-    print("要让 MoE 达到平衡点，每卡 batch 要几百上千，而 KV Cache 的显存限制了 batch，这是 AFD 的出发点。")
+    print("Attention 的算术强度与批大小无关：每个请求读的是自己的 KV，批再大也不能复用。")
+    print("MoE 的算术强度随批大小线性增长：同一份专家权重被更多 token 复用。")
+    print("要让 MoE 达到拐点，每卡的批大小要几百上千，而 KV Cache 的显存限制了批大小，这是 AFD 的出发点。")
 
 
 if __name__ == "__main__":
