@@ -373,7 +373,7 @@ body.is-home .reading-progress { display: none; }
   padding-top: 20px;
   color: var(--ink-2);
 }
-body.close .sidebar { transform: translateX(-288px); }
+@media screen and (min-width: 769px) { body.close .sidebar { transform: translateX(-288px); } }
 .content { left: 288px; }
 body.close .content { left: 0; }
 .sidebar > h1 { margin: 6px 24px 18px; text-align: left; }
@@ -525,10 +525,11 @@ body.sticky .sidebar, body.sticky .sidebar-toggle { position: fixed; }
   padding: 1.5em 44px 0;
   border-top: 1px solid var(--rule);
 }
-.pagination-item-label { color: var(--ink-3) !important; font-size: 0.8rem; }
-.pagination-item-title { color: var(--ink) !important; font-family: var(--font-head); font-size: 1.02rem; }
-.pagination-item a:hover .pagination-item-title { color: var(--prefill) !important; }
-.pagination-item-label > svg { stroke: var(--ink-3) !important; }
+.docsify-pagination-container .pagination-item a .pagination-item-label { color: var(--ink-3) !important; font-size: 0.8rem; opacity: 1 !important; }
+.docsify-pagination-container .pagination-item a .pagination-item-title { color: var(--ink) !important; font-family: var(--font-head); font-size: 1.02rem; line-height: 1.5; opacity: 1 !important; }
+.docsify-pagination-container .pagination-item a .pagination-item-subtitle { color: var(--ink-3); font-size: 0.8rem; text-transform: none; opacity: 1 !important; }
+.docsify-pagination-container .pagination-item a:hover .pagination-item-title { color: var(--prefill) !important; }
+.docsify-pagination-container .pagination-item-label > svg { stroke: var(--ink-3) !important; }
 
 .clear-box { margin: 3.2em 0 0; padding-top: 1.4em; border-top: 1px solid var(--rule); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .clear-btn {
@@ -1035,9 +1036,39 @@ body.is-home .markdown-section h2 { border-bottom: 0; padding-bottom: 0; }
   .markdown-section, .docsify-pagination-container { margin-left: 0; }
 }
 @media screen and (max-width: 768px) {
-  .sidebar { width: 288px; }
-  .content { left: 0; padding-top: 48px; }
+  /* 手机上侧栏是抽屉：默认藏在左侧，body.close 表示展开（docsify 的约定） */
+  .sidebar { width: 288px; left: -288px; padding-bottom: 72px; }
+  body.close .sidebar { transform: translateX(288px); box-shadow: 4px 0 24px rgba(20, 28, 40, 0.12); }
+  .content { left: 0; padding-top: 24px; }
   body.close .content { transform: translateX(288px); }
+  /* docsify 在手机上把顶部导航（项目、附录）挪进了侧栏：标题放最上，其后是搜索，再是这组导航 */
+  .sidebar { display: flex; flex-direction: column; }
+  .sidebar > * { flex-shrink: 0; }
+  .sidebar > h1 { order: -2; margin: 4px 24px 0; }
+  .sidebar > nav > ul > li:first-child { display: none; } /* 下面的目录里已有首页 */
+  .sidebar > .search { order: -1; }
+  .sidebar > nav { padding: 0 24px 12px; margin-bottom: 8px; border-bottom: 1px solid var(--rule); font-size: 0.9rem; }
+  .sidebar > nav ul { margin: 0; padding: 0; }
+  .sidebar > nav > ul > li { margin: 0; padding-top: 4px; color: var(--ink-3); font-size: 0.82rem; }
+  .sidebar > nav li li { margin: 0; padding-left: 12px; font-size: 0.9rem; }
+  .sidebar > nav ul li a, .sidebar > nav ul li ul li a { display: block; padding: 8px 0; border: 0; background: none; color: var(--ink-2); font-size: 0.9rem; }
+  .sidebar .sidebar-nav ul li > a { padding-top: 9px; padding-bottom: 9px; }
+  /* 表单控件：字号不到 16px 时 iOS 聚焦会自动放大整页；滑块和下拉框也放大到好点的尺寸 */
+  .lw-control select, .lw-control input[type="text"], .lw-control input[type="number"], .sidebar .search input { font-size: 16px; }
+  .lw-control select, .lw-control input[type="text"], .lw-control input[type="number"] { min-height: 42px; }
+  .lw-control input[type="range"] { height: 32px; }
+  .docsify-copy-code-button { min-height: 32px; min-width: 52px; }
+  /* 菜单按钮：与右下角的主题按钮成对，圆形、带底色，不再压在正文上 */
+  .sidebar-toggle, body.close .sidebar-toggle {
+    left: 12px; bottom: 12px; width: 38px; height: 38px; padding: 0;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 50%; background: var(--paper); border: 1px solid var(--rule);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12); transition: none;
+  }
+  .sidebar-toggle .sidebar-toggle-button { display: flex; flex-direction: column; align-items: center; }
+  .sidebar-toggle span { width: 15px; margin-bottom: 3.5px; }
+  .sidebar-toggle span:last-child { margin-bottom: 0; }
+  .markdown-section pre[data-lang]::after { display: none; }
   .markdown-section { padding: 16px 20px 40px; }
   .docsify-pagination-container { padding: 1.5em 20px 0; }
   .markdown-section h1 { font-size: 1.7rem; }
@@ -1046,6 +1077,29 @@ body.is-home .markdown-section h2 { border-bottom: 0; padding-bottom: 0; }
   .cm-part { grid-template-columns: 2.8em minmax(0, 1fr); gap: 0 10px; }
   .cm-chapters { grid-template-columns: 1fr; }
 }
+/* 手机上的图表：组件里的 SVG 按 640 宽设计，缩到一半时坐标字只剩 5px。
+   core.js 给每张图套了 .lw-svgscroll；窄屏给图一个最小宽度，在容器里横向滑动，边缘渐隐提示还能滑 */
+.lw-svgscroll { overflow-x: auto; overflow-y: hidden; }
+@media screen and (max-width: 640px) {
+  .lw-svgscroll > svg { min-width: 580px; }
+  .lw-svgscroll::after {
+    content: "图可以左右滑动"; display: block; position: sticky; left: 0; width: max-content;
+    margin-top: 2px; font-size: 0.74rem; color: var(--ink-3);
+  }
+}
+@media screen and (max-width: 768px) {
+  .markdown-section table,
+  .mermaid,
+  .lw-table-wrap,
+  .lw-svgscroll {
+    background:
+      linear-gradient(to right, var(--paper) 30%, rgba(255, 255, 255, 0)) left center / 28px 100% no-repeat local,
+      linear-gradient(to left, var(--paper) 30%, rgba(255, 255, 255, 0)) right center / 28px 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, rgba(20, 28, 40, 0.16), rgba(20, 28, 40, 0)) left center / 10px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, rgba(20, 28, 40, 0.16), rgba(20, 28, 40, 0)) right center / 10px 100% no-repeat scroll;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
@@ -1308,8 +1362,12 @@ body.is-home .site-footer { margin-top: 88px; }
 @media screen and (max-width: 1100px) {
   body.is-home .markdown-section { padding-left: 36px; padding-right: 36px; }
   .hp-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media screen and (min-width: 769px) and (max-width: 1100px) {
   .hp-steps li:nth-child(4) { padding-left: 0; border-left: 0; }
   .hp-steps li:nth-child(n+4) { margin-top: 26px !important; }
+}
+@media screen and (max-width: 1100px) {
   a.hp-proj { grid-template-columns: 5.4em minmax(0, 1fr); }
   .hp-proj-meta { grid-column: 2; flex-direction: row; gap: 14px; align-items: baseline; text-align: left; }
 }

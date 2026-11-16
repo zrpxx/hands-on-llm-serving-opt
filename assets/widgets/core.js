@@ -257,3 +257,33 @@
 
   window.LLMWidgets = { register, mountAll, remountAll, formatNum, escapeHtml, color, renderMath };
 })();
+
+/* 手机上的图表：组件里的 SVG 按 640 宽设计，窄屏缩到一半，坐标字只剩 5px。
+   给每张图套一层可横向滚动的容器（宽度限制见 custom.css），组件重绘时把滚动位置带过去。 */
+(function () {
+  const saved = new WeakMap(); // 组件 -> 每张图的 scrollLeft
+  function wrap(svg) {
+    if (svg.parentElement && svg.parentElement.classList.contains('lw-svgscroll')) return;
+    const widget = svg.closest('.llm-widget');
+    if (!widget) return;
+    const box = document.createElement('div');
+    box.className = 'lw-svgscroll';
+    svg.parentNode.insertBefore(box, svg);
+    box.appendChild(svg);
+    const idx = Array.prototype.indexOf.call(widget.querySelectorAll('svg[role="img"]'), svg);
+    const prev = saved.get(widget);
+    if (prev && prev[idx]) box.scrollLeft = prev[idx];
+    box.addEventListener('scroll', () => {
+      const s = saved.get(widget) || [];
+      s[idx] = box.scrollLeft;
+      saved.set(widget, s);
+    }, { passive: true });
+  }
+  function scan(root) {
+    if (root.matches && root.matches('svg[role="img"]')) { wrap(root); return; }
+    if (root.querySelectorAll) root.querySelectorAll('svg[role="img"]').forEach((s) => { if (s.closest('.llm-widget')) wrap(s); });
+  }
+  new MutationObserver((muts) => {
+    muts.forEach((m) => m.addedNodes.forEach((n) => { if (n.nodeType === 1) scan(n); }));
+  }).observe(document.documentElement, { childList: true, subtree: true });
+})();
