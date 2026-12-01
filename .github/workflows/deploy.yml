@@ -55,3 +55,23 @@ jobs:
           path: _site
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  deploy-tencent:
+    name: Deploy to Tencent
+    needs: check
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      HAS_KEY: ${{ secrets.TENCENT_DEPLOY_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sync to Tencent
+        if: env.HAS_KEY == 'true'
+        run: |
+          install -m 700 -d ~/.ssh
+          echo "${{ secrets.TENCENT_DEPLOY_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          echo "154.8.218.99 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG1zOd4zwVWmdoVYFxJEqYKqUMrVNCVnb6WAa7dlE6Jo" > ~/.ssh/known_hosts
+          rsync -rlt --delete -e "ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=yes" \
+            --exclude '.git' --exclude '.github' --exclude 'scripts' --exclude '_to_delete' --exclude 'node_modules' \
+            ./ deploy@154.8.218.99:./
